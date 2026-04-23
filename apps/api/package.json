@@ -5,11 +5,19 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "dev": "echo \"API scaffold is ready; server runtime will be added in a later milestone\"",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
     "test": "echo \"No API tests configured yet\"",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@reviewforge/shared": "0.1.0"
+    "@reviewforge/shared": "0.1.0",
+    "dotenv": "^17.4.2",
+    "fastify": "^5.10.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "tsx": "^4.23.0"
   }
 }
