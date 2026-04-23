@@ -1,0 +1,15 @@
+{
+  "name": "@reviewforge/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "echo \"Web app scaffold is ready; Next.js will be added in a later milestone\"",
+    "test": "echo \"No web tests configured yet\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@reviewforge/shared": "0.1.0"
+  }
+}
