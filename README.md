@@ -324,12 +324,7 @@ Expected services:
 
 ### 4. Configure environment variables
 
-Create `.env` files for the API and web apps.
-
-```bash
-cp apps/api/.env.example apps/api/.env
-cp apps/web/.env.example apps/web/.env
-```
+Local `.env` files are created for Docker Compose, the API app, and the web app. Keep real secrets out of source control and fill in the blank GitHub and LLM credentials only for your local environment.
 
 ### 5. Run database migrations
 
@@ -383,7 +378,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 NEXT_PUBLIC_APP_NAME=ReviewForge
 ```
 
-Do not commit real secrets. Use `.env.example` for documentation and `.env` for local values.
+Do not commit real secrets. Local `.env` files should contain development defaults and blank placeholders for credentials until you configure them yourself.
 
 ---
 
