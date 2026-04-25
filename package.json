@@ -14,6 +14,10 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "db:deploy": "npm run db:deploy --workspace @reviewforge/api",
+    "db:generate": "npm run db:generate --workspace @reviewforge/api",
+    "db:migrate": "npm run db:migrate --workspace @reviewforge/api",
+    "db:studio": "npm run db:studio --workspace @reviewforge/api",
     "dev": "npm run dev --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"

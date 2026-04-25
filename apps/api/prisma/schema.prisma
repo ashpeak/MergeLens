@@ -1,0 +1,233 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AnalysisStatus {
+  PENDING        @map("pending")
+  RUNNING        @map("running")
+  COMPLETED      @map("completed")
+  FAILED         @map("failed")
+  COMMENT_FAILED @map("comment_failed")
+  SKIPPED        @map("skipped")
+
+  @@map("analysis_status")
+}
+
+enum RiskLevel {
+  LOW      @map("low")
+  MEDIUM   @map("medium")
+  HIGH     @map("high")
+  CRITICAL @map("critical")
+
+  @@map("risk_level")
+}
+
+enum FileChangeStatus {
+  ADDED    @map("added")
+  MODIFIED @map("modified")
+  REMOVED  @map("removed")
+  RENAMED  @map("renamed")
+
+  @@map("file_change_status")
+}
+
+enum RiskFindingSeverity {
+  LOW      @map("low")
+  MEDIUM   @map("medium")
+  HIGH     @map("high")
+  CRITICAL @map("critical")
+
+  @@map("risk_finding_severity")
+}
+
+enum TestConfidence {
+  LOW    @map("low")
+  MEDIUM @map("medium")
+  HIGH   @map("high")
+
+  @@map("test_confidence")
+}
+
+model User {
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String?
+  email         String?        @unique
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  installations Installation[]
+
+  @@map("users")
+}
+
+model Installation {
+  id                   String       @id @default(uuid()) @db.Uuid
+  githubInstallationId BigInt       @unique @map("github_installation_id")
+  userId               String?      @map("user_id") @db.Uuid
+  accountLogin         String?      @map("account_login")
+  accountType          String?      @map("account_type")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+  user                 User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  repositories         Repository[]
+
+  @@index([userId])
+  @@map("installations")
+}
+
+model Repository {
+  id                 String         @id @default(uuid()) @db.Uuid
+  githubRepositoryId BigInt         @unique @map("github_repository_id")
+  installationId     String         @map("installation_id") @db.Uuid
+  owner              String
+  name               String
+  fullName           String         @map("full_name")
+  defaultBranch      String?        @map("default_branch")
+  isActive           Boolean        @default(true) @map("is_active")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+  installation       Installation   @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  pullRequests       PullRequest[]
+  webhookEvents      WebhookEvent[]
+
+  @@index([installationId])
+  @@index([owner, name])
+  @@map("repositories")
+}
+
+model PullRequest {
+  id              String         @id @default(uuid()) @db.Uuid
+  repositoryId    String         @map("repository_id") @db.Uuid
+  number          Int
+  title           String
+  body            String?        @db.Text
+  authorLogin     String         @map("author_login")
+  baseBranch      String         @map("base_branch")
+  headBranch      String         @map("head_branch")
+  baseSha         String?        @map("base_sha")
+  headSha         String         @map("head_sha")
+  state           String
+  isDraft         Boolean        @default(false) @map("is_draft")
+  openedAt        DateTime?      @map("opened_at")
+  closedAt        DateTime?      @map("closed_at")
+  mergedAt        DateTime?      @map("merged_at")
+  githubUpdatedAt DateTime?      @map("github_updated_at")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+  repository      Repository     @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  analysisRuns    AnalysisRun[]
+  webhookEvents   WebhookEvent[]
+
+  @@unique([repositoryId, number])
+  @@index([repositoryId])
+  @@index([state])
+  @@index([headSha])
+  @@map("pull_requests")
+}
+
+model WebhookEvent {
+  id               String       @id @default(uuid()) @db.Uuid
+  githubDeliveryId String       @unique @map("github_delivery_id")
+  githubEvent      String       @map("github_event")
+  action           String?
+  repositoryId     String?      @map("repository_id") @db.Uuid
+  pullRequestId    String?      @map("pull_request_id") @db.Uuid
+  payload          Json
+  processedAt      DateTime?    @map("processed_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  repository       Repository?  @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  pullRequest      PullRequest? @relation(fields: [pullRequestId], references: [id], onDelete: SetNull)
+
+  @@index([githubEvent, action])
+  @@index([repositoryId])
+  @@index([pullRequestId])
+  @@map("webhook_events")
+}
+
+model AnalysisRun {
+  id                  String               @id @default(uuid()) @db.Uuid
+  pullRequestId       String               @map("pull_request_id") @db.Uuid
+  status              AnalysisStatus       @default(PENDING)
+  headSha             String               @map("head_sha")
+  baseSha             String?              @map("base_sha")
+  riskScore           Int?                 @map("risk_score")
+  riskLevel           RiskLevel?           @map("risk_level")
+  reportJson          Json?                @map("report_json")
+  githubCommentId     String?              @map("github_comment_id")
+  errorMessage        String?              @map("error_message") @db.Text
+  startedAt           DateTime?            @map("started_at")
+  completedAt         DateTime?            @map("completed_at")
+  failedAt            DateTime?            @map("failed_at")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  pullRequest         PullRequest          @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  fileChanges         FileChange[]
+  riskFindings        RiskFinding[]
+  testRecommendations TestRecommendation[]
+
+  @@unique([pullRequestId, headSha])
+  @@index([pullRequestId])
+  @@index([status])
+  @@index([riskLevel])
+  @@index([createdAt])
+  @@map("analysis_runs")
+}
+
+model FileChange {
+  id               String           @id @default(uuid()) @db.Uuid
+  analysisRunId    String           @map("analysis_run_id") @db.Uuid
+  path             String
+  previousPath     String?          @map("previous_path")
+  status           FileChangeStatus
+  additions        Int
+  deletions        Int
+  totalChanges     Int              @map("total_changes")
+  patch            String?          @db.Text
+  isTestFile       Boolean          @default(false) @map("is_test_file")
+  isConfigFile     Boolean          @default(false) @map("is_config_file")
+  isMigrationFile  Boolean          @default(false) @map("is_migration_file")
+  isDependencyFile Boolean          @default(false) @map("is_dependency_file")
+  riskTags         Json?            @map("risk_tags")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  analysisRun      AnalysisRun      @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@index([analysisRunId])
+  @@index([path])
+  @@index([status])
+  @@map("file_changes")
+}
+
+model RiskFinding {
+  id            String              @id @default(uuid()) @db.Uuid
+  analysisRunId String              @map("analysis_run_id") @db.Uuid
+  code          String
+  severity      RiskFindingSeverity
+  message       String
+  metadata      Json?
+  createdAt     DateTime            @default(now()) @map("created_at")
+  analysisRun   AnalysisRun         @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@index([analysisRunId])
+  @@index([code])
+  @@index([severity])
+  @@map("risk_findings")
+}
+
+model TestRecommendation {
+  id            String         @id @default(uuid()) @db.Uuid
+  analysisRunId String         @map("analysis_run_id") @db.Uuid
+  testPath      String         @map("test_path")
+  reason        String
+  confidence    TestConfidence
+  createdAt     DateTime       @default(now()) @map("created_at")
+  analysisRun   AnalysisRun    @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@index([analysisRunId])
+  @@index([testPath])
+  @@index([confidence])
+  @@map("test_recommendations")
+}
