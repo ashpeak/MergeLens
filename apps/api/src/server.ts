@@ -1,7 +1,7 @@
-import { buildApp } from "./app.js";
 import { env } from "./config/env.js";
+import { buildApp } from "./app.js";
 
-const app = buildApp();
+const app = await buildApp();
 
 const shutdown = async (signal: NodeJS.Signals) => {
   app.log.info({ signal }, "Shutting down API server");
