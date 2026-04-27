@@ -1,0 +1,238 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type {
+  AnalysisRun,
+  PullRequest,
+  Repository
+} from "../generated/prisma/client.js";
+import { AnalysisStatus, RiskLevel } from "../generated/prisma/enums.js";
+import type { PrAnalysisJobPayload } from "../queues/analysis.types.js";
+import {
+  processPrAnalysisJob,
+  type AnalysisPersistence
+} from "./analysis.service.js";
+
+const payload: PrAnalysisJobPayload = {
+  installationId: 123456,
+  repositoryId: "repository-uuid",
+  owner: "acme",
+  repo: "checkout-service",
+  pullRequestNumber: 42,
+  headSha: "head-sha",
+  baseSha: "base-sha",
+  deliveryId: "delivery-1"
+};
+
+const repository = {
+  id: "repository-uuid",
+  githubRepositoryId: BigInt(987654),
+  installationId: "installation-uuid",
+  owner: "acme",
+  name: "checkout-service",
+  fullName: "acme/checkout-service",
+  defaultBranch: "main",
+  isActive: true,
+  createdAt: new Date(),
+  updatedAt: new Date()
+} satisfies Repository;
+
+const pullRequest = {
+  id: "pull-request-uuid",
+  repositoryId: "repository-uuid",
+  number: 42,
+  title: "Update checkout validation",
+  body: "Adds payment validation rules",
+  authorLogin: "developer",
+  baseBranch: "main",
+  headBranch: "checkout-validation",
+  baseSha: "base-sha",
+  headSha: "head-sha",
+  state: "open",
+  isDraft: false,
+  openedAt: new Date(),
+  closedAt: null,
+  mergedAt: null,
+  githubUpdatedAt: new Date(),
+  createdAt: new Date(),
+  updatedAt: new Date()
+} satisfies PullRequest;
+
+function createAnalysisRun(
+  overrides: Partial<AnalysisRun> = {}
+): AnalysisRun {
+  return {
+    id: "analysis-run-uuid",
+    pullRequestId: "pull-request-uuid",
+    status: AnalysisStatus.RUNNING,
+    headSha: "head-sha",
+    baseSha: "base-sha",
+    riskScore: null,
+    riskLevel: null,
+    reportJson: null,
+    githubCommentId: null,
+    errorMessage: null,
+    startedAt: new Date(),
+    completedAt: null,
+    failedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides
+  };
+}
+
+function createDbMock(overrides: {
+  existingAnalysisRun?: AnalysisRun | null;
+  repositoryRecord?: Repository | null;
+  pullRequestRecord?: PullRequest | null;
+} = {}) {
+  const runningAnalysisRun = createAnalysisRun();
+  const updatedAnalysisRun = createAnalysisRun({
+    status: AnalysisStatus.SKIPPED,
+    errorMessage: "PR analysis pipeline modules are not implemented yet.",
+    completedAt: new Date()
+  });
+
+  return {
+    db: {
+      repository: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue(overrides.repositoryRecord ?? repository)
+      },
+      pullRequest: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue(overrides.pullRequestRecord ?? pullRequest)
+      },
+      analysisRun: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue(overrides.existingAnalysisRun ?? null),
+        upsert: vi.fn().mockResolvedValue(runningAnalysisRun),
+        update: vi.fn().mockResolvedValue(updatedAnalysisRun)
+      }
+    } as unknown as AnalysisPersistence,
+    runningAnalysisRun,
+    updatedAnalysisRun
+  };
+}
+
+describe("analysis service", () => {
+  it("creates an analysis run and marks it skipped until the pipeline is implemented", async () => {
+    const { db } = createDbMock();
+
+    const result = await processPrAnalysisJob({
+      payload,
+      db
+    });
+
+    expect(result).toEqual({
+      status: "skipped",
+      analysisRunId: "analysis-run-uuid",
+      reason: "PR analysis pipeline modules are not implemented yet."
+    });
+    expect(db.analysisRun.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: AnalysisStatus.RUNNING,
+          headSha: "head-sha",
+          baseSha: "base-sha"
+        })
+      })
+    );
+    expect(db.analysisRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: AnalysisStatus.SKIPPED,
+          errorMessage: "PR analysis pipeline modules are not implemented yet."
+        })
+      })
+    );
+  });
+
+  it("does not rerun completed analysis for the same PR head SHA", async () => {
+    const completedAnalysisRun = createAnalysisRun({
+      status: AnalysisStatus.COMPLETED,
+      completedAt: new Date()
+    });
+    const { db } = createDbMock({
+      existingAnalysisRun: completedAnalysisRun
+    });
+    const executor = vi.fn();
+
+    const result = await processPrAnalysisJob({
+      payload,
+      db,
+      executor
+    });
+
+    expect(result).toEqual({
+      status: "already_completed",
+      analysisRunId: "analysis-run-uuid"
+    });
+    expect(executor).not.toHaveBeenCalled();
+    expect(db.analysisRun.upsert).not.toHaveBeenCalled();
+  });
+
+  it("marks analysis failed and rethrows when the pipeline fails", async () => {
+    const { db } = createDbMock();
+    const pipelineError = new Error("GitHub diff fetch failed");
+
+    await expect(
+      processPrAnalysisJob({
+        payload,
+        db,
+        executor: vi.fn().mockRejectedValue(pipelineError)
+      })
+    ).rejects.toThrow("GitHub diff fetch failed");
+
+    expect(db.analysisRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: AnalysisStatus.FAILED,
+          errorMessage: "GitHub diff fetch failed"
+        })
+      })
+    );
+  });
+
+  it("persists completed analysis output when the executor succeeds", async () => {
+    const { db } = createDbMock();
+    const completedAnalysisRun = createAnalysisRun({
+      status: AnalysisStatus.COMPLETED,
+      riskScore: 82,
+      riskLevel: RiskLevel.HIGH,
+      completedAt: new Date()
+    });
+    vi.mocked(db.analysisRun.update).mockResolvedValue(completedAnalysisRun);
+
+    const result = await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        riskScore: 82,
+        riskLevel: RiskLevel.HIGH,
+        reportJson: {
+          summary: "High risk PR"
+        },
+        githubCommentId: "12345"
+      })
+    });
+
+    expect(result).toEqual({
+      status: "completed",
+      analysisRunId: "analysis-run-uuid"
+    });
+    expect(db.analysisRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: AnalysisStatus.COMPLETED,
+          riskScore: 82,
+          riskLevel: RiskLevel.HIGH,
+          githubCommentId: "12345"
+        })
+      })
+    );
+  });
+});

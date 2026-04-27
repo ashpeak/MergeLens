@@ -1,0 +1,244 @@
+import {
+  Prisma,
+  type AnalysisRun,
+  type PullRequest,
+  type Repository
+} from "../generated/prisma/client.js";
+import { AnalysisStatus, type RiskLevel } from "../generated/prisma/enums.js";
+import { prisma } from "../db/prisma.js";
+import type { PrAnalysisJobPayload } from "../queues/analysis.types.js";
+
+export type AnalysisPersistence = {
+  repository: {
+    findUnique(args: {
+      where: { id: string };
+    }): Promise<Repository | null>;
+  };
+  pullRequest: {
+    findUnique(args: {
+      where: { repositoryId_number: { repositoryId: string; number: number } };
+    }): Promise<PullRequest | null>;
+  };
+  analysisRun: {
+    findUnique(args: {
+      where: { pullRequestId_headSha: { pullRequestId: string; headSha: string } };
+    }): Promise<AnalysisRun | null>;
+    upsert(args: {
+      where: { pullRequestId_headSha: { pullRequestId: string; headSha: string } };
+      create: Prisma.AnalysisRunCreateInput;
+      update: Prisma.AnalysisRunUpdateInput;
+    }): Promise<AnalysisRun>;
+    update(args: {
+      where: { id: string };
+      data: Prisma.AnalysisRunUpdateInput;
+    }): Promise<AnalysisRun>;
+  };
+};
+
+export type AnalysisExecutionContext = {
+  payload: PrAnalysisJobPayload;
+  repository: Repository;
+  pullRequest: PullRequest;
+  analysisRun: AnalysisRun;
+};
+
+export type CompletedAnalysisResult = {
+  status: "completed";
+  riskScore?: number;
+  riskLevel?: RiskLevel;
+  reportJson?: Prisma.InputJsonValue;
+  githubCommentId?: string;
+};
+
+export type SkippedAnalysisResult = {
+  status: "skipped";
+  reason: string;
+  reportJson?: Prisma.InputJsonValue;
+};
+
+export type AnalysisExecutionResult =
+  | CompletedAnalysisResult
+  | SkippedAnalysisResult;
+
+export type AnalysisExecutor = (
+  context: AnalysisExecutionContext
+) => Promise<AnalysisExecutionResult>;
+
+export type ProcessPrAnalysisJobOptions = {
+  payload: PrAnalysisJobPayload;
+  db?: AnalysisPersistence;
+  executor?: AnalysisExecutor;
+};
+
+export type ProcessPrAnalysisJobResult =
+  | {
+      status: "already_completed";
+      analysisRunId: string;
+    }
+  | {
+      status: "completed";
+      analysisRunId: string;
+    }
+  | {
+      status: "skipped";
+      analysisRunId: string;
+      reason: string;
+    };
+
+const analysisPipelineNotImplementedReason =
+  "PR analysis pipeline modules are not implemented yet.";
+
+export async function defaultAnalysisExecutor(): Promise<SkippedAnalysisResult> {
+  return {
+    status: "skipped",
+    reason: analysisPipelineNotImplementedReason,
+    reportJson: {
+      status: "skipped",
+      reason: analysisPipelineNotImplementedReason
+    }
+  };
+}
+
+export async function processPrAnalysisJob({
+  payload,
+  db = prisma,
+  executor = defaultAnalysisExecutor
+}: ProcessPrAnalysisJobOptions): Promise<ProcessPrAnalysisJobResult> {
+  const repository = await db.repository.findUnique({
+    where: {
+      id: payload.repositoryId
+    }
+  });
+
+  if (!repository) {
+    throw new Error(`Repository not found for analysis job: ${payload.repositoryId}`);
+  }
+
+  const pullRequest = await db.pullRequest.findUnique({
+    where: {
+      repositoryId_number: {
+        repositoryId: payload.repositoryId,
+        number: payload.pullRequestNumber
+      }
+    }
+  });
+
+  if (!pullRequest) {
+    throw new Error(
+      `Pull request not found for analysis job: ${payload.repositoryId}#${payload.pullRequestNumber}`
+    );
+  }
+
+  const existingAnalysisRun = await db.analysisRun.findUnique({
+    where: {
+      pullRequestId_headSha: {
+        pullRequestId: pullRequest.id,
+        headSha: payload.headSha
+      }
+    }
+  });
+
+  if (existingAnalysisRun?.status === AnalysisStatus.COMPLETED) {
+    return {
+      status: "already_completed",
+      analysisRunId: existingAnalysisRun.id
+    };
+  }
+
+  const startedAt = new Date();
+  const analysisRun = await db.analysisRun.upsert({
+    where: {
+      pullRequestId_headSha: {
+        pullRequestId: pullRequest.id,
+        headSha: payload.headSha
+      }
+    },
+    create: {
+      pullRequest: {
+        connect: {
+          id: pullRequest.id
+        }
+      },
+      status: AnalysisStatus.RUNNING,
+      headSha: payload.headSha,
+      baseSha: payload.baseSha,
+      startedAt
+    },
+    update: {
+      status: AnalysisStatus.RUNNING,
+      baseSha: payload.baseSha,
+      riskScore: null,
+      riskLevel: null,
+      reportJson: Prisma.DbNull,
+      errorMessage: null,
+      startedAt,
+      completedAt: null,
+      failedAt: null
+    }
+  });
+
+  try {
+    const result = await executor({
+      payload,
+      repository,
+      pullRequest,
+      analysisRun
+    });
+
+    if (result.status === "skipped") {
+      const updatedRun = await db.analysisRun.update({
+        where: {
+          id: analysisRun.id
+        },
+        data: {
+          status: AnalysisStatus.SKIPPED,
+          reportJson: result.reportJson,
+          errorMessage: result.reason,
+          completedAt: new Date()
+        }
+      });
+
+      return {
+        status: "skipped",
+        analysisRunId: updatedRun.id,
+        reason: result.reason
+      };
+    }
+
+    const updatedRun = await db.analysisRun.update({
+      where: {
+        id: analysisRun.id
+      },
+      data: {
+        status: AnalysisStatus.COMPLETED,
+        riskScore: result.riskScore,
+        riskLevel: result.riskLevel,
+        reportJson: result.reportJson,
+        githubCommentId: result.githubCommentId,
+        completedAt: new Date(),
+        errorMessage: null
+      }
+    });
+
+    return {
+      status: "completed",
+      analysisRunId: updatedRun.id
+    };
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown PR analysis error";
+
+    await db.analysisRun.update({
+      where: {
+        id: analysisRun.id
+      },
+      data: {
+        status: AnalysisStatus.FAILED,
+        errorMessage,
+        failedAt: new Date()
+      }
+    });
+
+    throw error;
+  }
+}

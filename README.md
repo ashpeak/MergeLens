@@ -332,17 +332,23 @@ Local `.env` files are created for Docker Compose, the API app, and the web app.
 npm run db:migrate
 ```
 
-### 6. Start development servers
+### 6. Start development processes
 
 ```bash
 npm run dev
+```
+
+In a separate terminal, start the analysis worker:
+
+```bash
+npm run worker
 ```
 
 Expected local services:
 
 - Web dashboard: `http://localhost:3000`
 - API server: `http://localhost:4000`
-- Worker process: started through the dev script or separately
+- Worker process: BullMQ consumer for the `pr-analysis` queue
 
 ---
 

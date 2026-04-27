@@ -12,6 +12,8 @@
     "db:studio": "prisma studio",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
+    "worker": "tsx watch src/workers/pr-analysis.worker.ts",
+    "worker:start": "node dist/workers/pr-analysis.worker.js",
     "test": "vitest run",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit"
   },
