@@ -15,6 +15,11 @@ import type {
   ParsedFileChangeStatus
 } from "../diff/diff-parser.js";
 import type { PrAnalysisJobPayload } from "../queues/analysis.types.js";
+import {
+  scoreRisk,
+  type RiskAssessment,
+  type RiskFinding as ScoredRiskFinding
+} from "../risk/risk-engine.js";
 
 export type AnalysisPersistence = {
   repository: {
@@ -49,6 +54,14 @@ export type AnalysisPersistence = {
       data: Prisma.FileChangeCreateManyInput[];
     }): Promise<unknown>;
   };
+  riskFinding?: {
+    deleteMany(args: {
+      where: { analysisRunId: string };
+    }): Promise<unknown>;
+    createMany(args: {
+      data: Prisma.RiskFindingCreateManyInput[];
+    }): Promise<unknown>;
+  };
 };
 
 export type AnalysisExecutionContext = {
@@ -61,6 +74,7 @@ export type AnalysisExecutionContext = {
 export type CompletedAnalysisResult = {
   status: "completed";
   fileChanges?: ParsedFileChange[];
+  risk?: RiskAssessment;
   riskScore?: number;
   riskLevel?: RiskLevel;
   reportJson?: Prisma.InputJsonValue;
@@ -168,6 +182,64 @@ async function replaceFileChanges(
       toFileChangeCreateManyInput(analysisRunId, change)
     )
   });
+}
+
+function toRiskFindingCreateManyInput(
+  analysisRunId: string,
+  finding: ScoredRiskFinding
+): Prisma.RiskFindingCreateManyInput {
+  return {
+    analysisRunId,
+    code: finding.code,
+    severity: finding.severity,
+    message: finding.message,
+    metadata: {
+      ...finding.metadata,
+      points: finding.points
+    }
+  };
+}
+
+async function replaceRiskFindings(
+  db: AnalysisPersistence,
+  analysisRunId: string,
+  findings: ScoredRiskFinding[] | undefined
+) {
+  if (findings === undefined) {
+    return;
+  }
+
+  if (!db.riskFinding) {
+    throw new Error("Risk finding persistence is not available.");
+  }
+
+  await db.riskFinding.deleteMany({
+    where: {
+      analysisRunId
+    }
+  });
+
+  if (findings.length === 0) {
+    return;
+  }
+
+  await db.riskFinding.createMany({
+    data: findings.map((finding) =>
+      toRiskFindingCreateManyInput(analysisRunId, finding)
+    )
+  });
+}
+
+function buildRiskReportJson(risk: RiskAssessment) {
+  return {
+    risk: {
+      score: risk.score,
+      rawScore: risk.rawScore,
+      level: risk.level,
+      reasons: risk.reasons,
+      metrics: risk.metrics
+    }
+  };
 }
 
 export async function defaultAnalysisExecutor(): Promise<SkippedAnalysisResult> {
@@ -289,15 +361,22 @@ export async function processPrAnalysisJob({
       };
     }
 
+    const riskAssessment =
+      result.risk ?? (result.fileChanges ? scoreRisk(result.fileChanges) : undefined);
+
+    await replaceRiskFindings(db, analysisRun.id, riskAssessment?.findings);
+
     const updatedRun = await db.analysisRun.update({
       where: {
         id: analysisRun.id
       },
       data: {
         status: AnalysisStatus.COMPLETED,
-        riskScore: result.riskScore,
-        riskLevel: result.riskLevel,
-        reportJson: result.reportJson,
+        riskScore: riskAssessment?.score ?? result.riskScore,
+        riskLevel: riskAssessment?.level ?? result.riskLevel,
+        reportJson:
+          result.reportJson ??
+          (riskAssessment ? buildRiskReportJson(riskAssessment) : undefined),
         githubCommentId: result.githubCommentId,
         completedAt: new Date(),
         errorMessage: null

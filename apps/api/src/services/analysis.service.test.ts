@@ -114,6 +114,10 @@ function createDbMock(overrides: {
       fileChange: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         createMany: vi.fn().mockResolvedValue({ count: 0 })
+      },
+      riskFinding: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        createMany: vi.fn().mockResolvedValue({ count: 0 })
       }
     } as unknown as AnalysisPersistence,
     runningAnalysisRun,
@@ -189,9 +193,7 @@ describe("analysis service", () => {
             isDependencyFile: false,
             riskTags: ["database", "migration"]
           }
-        ],
-        riskScore: 50,
-        riskLevel: RiskLevel.MEDIUM
+        ]
       })
     });
 
@@ -217,6 +219,53 @@ describe("analysis service", () => {
         })
       ]
     });
+    expect(db.riskFinding?.deleteMany).toHaveBeenCalledWith({
+      where: {
+        analysisRunId: "analysis-run-uuid"
+      }
+    });
+    expect(db.riskFinding?.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          code: "PAYMENT_CHANGED",
+          severity: "HIGH",
+          message: "Payment-related files were changed.",
+          metadata: expect.objectContaining({
+            points: 25
+          })
+        }),
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          code: "MIGRATION_CHANGED",
+          severity: "HIGH"
+        }),
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          code: "API_ROUTE_CHANGED",
+          severity: "HIGH"
+        }),
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          code: "NO_TESTS_CHANGED",
+          severity: "HIGH"
+        })
+      ]
+    });
+    expect(db.analysisRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          riskScore: 85,
+          riskLevel: RiskLevel.CRITICAL,
+          reportJson: expect.objectContaining({
+            risk: expect.objectContaining({
+              score: 85,
+              level: RiskLevel.CRITICAL
+            })
+          })
+        })
+      })
+    );
   });
 
   it("does not rerun completed analysis for the same PR head SHA", async () => {
