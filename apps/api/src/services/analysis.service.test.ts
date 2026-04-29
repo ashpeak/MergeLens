@@ -110,6 +110,10 @@ function createDbMock(overrides: {
           .mockResolvedValue(overrides.existingAnalysisRun ?? null),
         upsert: vi.fn().mockResolvedValue(runningAnalysisRun),
         update: vi.fn().mockResolvedValue(updatedAnalysisRun)
+      },
+      fileChange: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        createMany: vi.fn().mockResolvedValue({ count: 0 })
       }
     } as unknown as AnalysisPersistence,
     runningAnalysisRun,
@@ -148,6 +152,71 @@ describe("analysis service", () => {
         })
       })
     );
+  });
+
+  it("replaces persisted file changes when an executor returns parsed diff output", async () => {
+    const { db } = createDbMock();
+
+    await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [
+          {
+            path: "apps/api/src/routes/payment.routes.ts",
+            status: "modified",
+            additions: 12,
+            deletions: 4,
+            totalChanges: 16,
+            patch: "@@ -1,3 +1,4 @@",
+            isTestFile: false,
+            isConfigFile: false,
+            isMigrationFile: false,
+            isDependencyFile: false,
+            riskTags: ["api-route", "payment"]
+          },
+          {
+            path: "apps/api/prisma/migrations/add_users/migration.sql",
+            previousPath: "apps/api/prisma/migrations/old/migration.sql",
+            status: "renamed",
+            additions: 8,
+            deletions: 2,
+            totalChanges: 10,
+            isTestFile: false,
+            isConfigFile: false,
+            isMigrationFile: true,
+            isDependencyFile: false,
+            riskTags: ["database", "migration"]
+          }
+        ],
+        riskScore: 50,
+        riskLevel: RiskLevel.MEDIUM
+      })
+    });
+
+    expect(db.fileChange?.deleteMany).toHaveBeenCalledWith({
+      where: {
+        analysisRunId: "analysis-run-uuid"
+      }
+    });
+    expect(db.fileChange?.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          path: "apps/api/src/routes/payment.routes.ts",
+          status: "MODIFIED",
+          riskTags: ["api-route", "payment"]
+        }),
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          path: "apps/api/prisma/migrations/add_users/migration.sql",
+          previousPath: "apps/api/prisma/migrations/old/migration.sql",
+          status: "RENAMED",
+          isMigrationFile: true
+        })
+      ]
+    });
   });
 
   it("does not rerun completed analysis for the same PR head SHA", async () => {

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { buildApp } from "../app.js";
+import { createGitHubWebhookSignature } from "../github/webhook-verifier.js";
+
 function createPullRequestPayload() {
   return {
     action: "opened",
@@ -79,14 +82,6 @@ function createDbMock() {
 
 describe("GitHub webhook route", () => {
   it("verifies GitHub signatures and enqueues supported PR events", async () => {
-    vi.resetModules();
-    vi.stubEnv("GITHUB_WEBHOOK_SECRET", "test-webhook-secret");
-
-    const [{ buildApp }, { createGitHubWebhookSignature }] = await Promise.all([
-      import("../app.js"),
-      import("../github/webhook-verifier.js")
-    ]);
-
     const payload = createPullRequestPayload();
     const rawBody = JSON.stringify(payload);
     const queue = {
@@ -94,6 +89,7 @@ describe("GitHub webhook route", () => {
     };
     const app = await buildApp({
       githubWebhook: {
+        webhookSecret: "test-webhook-secret",
         db: createDbMock() as never,
         queue
       }
@@ -124,19 +120,15 @@ describe("GitHub webhook route", () => {
     expect(queue.add).toHaveBeenCalledOnce();
 
     await app.close();
-    vi.unstubAllEnvs();
   });
 
   it("rejects invalid signatures before processing payloads", async () => {
-    vi.resetModules();
-    vi.stubEnv("GITHUB_WEBHOOK_SECRET", "test-webhook-secret");
-
-    const { buildApp } = await import("../app.js");
     const queue = {
       add: vi.fn()
     };
     const app = await buildApp({
       githubWebhook: {
+        webhookSecret: "test-webhook-secret",
         db: createDbMock() as never,
         queue
       }
@@ -158,6 +150,5 @@ describe("GitHub webhook route", () => {
     expect(queue.add).not.toHaveBeenCalled();
 
     await app.close();
-    vi.unstubAllEnvs();
   });
 });

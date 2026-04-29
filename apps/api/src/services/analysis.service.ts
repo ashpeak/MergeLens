@@ -4,8 +4,16 @@ import {
   type PullRequest,
   type Repository
 } from "../generated/prisma/client.js";
-import { AnalysisStatus, type RiskLevel } from "../generated/prisma/enums.js";
+import {
+  AnalysisStatus,
+  FileChangeStatus,
+  type RiskLevel
+} from "../generated/prisma/enums.js";
 import { prisma } from "../db/prisma.js";
+import type {
+  ParsedFileChange,
+  ParsedFileChangeStatus
+} from "../diff/diff-parser.js";
 import type { PrAnalysisJobPayload } from "../queues/analysis.types.js";
 
 export type AnalysisPersistence = {
@@ -33,6 +41,14 @@ export type AnalysisPersistence = {
       data: Prisma.AnalysisRunUpdateInput;
     }): Promise<AnalysisRun>;
   };
+  fileChange?: {
+    deleteMany(args: {
+      where: { analysisRunId: string };
+    }): Promise<unknown>;
+    createMany(args: {
+      data: Prisma.FileChangeCreateManyInput[];
+    }): Promise<unknown>;
+  };
 };
 
 export type AnalysisExecutionContext = {
@@ -44,6 +60,7 @@ export type AnalysisExecutionContext = {
 
 export type CompletedAnalysisResult = {
   status: "completed";
+  fileChanges?: ParsedFileChange[];
   riskScore?: number;
   riskLevel?: RiskLevel;
   reportJson?: Prisma.InputJsonValue;
@@ -53,6 +70,7 @@ export type CompletedAnalysisResult = {
 export type SkippedAnalysisResult = {
   status: "skipped";
   reason: string;
+  fileChanges?: ParsedFileChange[];
   reportJson?: Prisma.InputJsonValue;
 };
 
@@ -87,6 +105,70 @@ export type ProcessPrAnalysisJobResult =
 
 const analysisPipelineNotImplementedReason =
   "PR analysis pipeline modules are not implemented yet.";
+
+function toFileChangeStatus(status: ParsedFileChangeStatus) {
+  switch (status) {
+    case "added":
+      return FileChangeStatus.ADDED;
+    case "removed":
+      return FileChangeStatus.REMOVED;
+    case "renamed":
+      return FileChangeStatus.RENAMED;
+    case "modified":
+      return FileChangeStatus.MODIFIED;
+  }
+}
+
+function toFileChangeCreateManyInput(
+  analysisRunId: string,
+  change: ParsedFileChange
+): Prisma.FileChangeCreateManyInput {
+  return {
+    analysisRunId,
+    path: change.path,
+    previousPath: change.previousPath,
+    status: toFileChangeStatus(change.status),
+    additions: change.additions,
+    deletions: change.deletions,
+    totalChanges: change.totalChanges,
+    patch: change.patch,
+    isTestFile: change.isTestFile,
+    isConfigFile: change.isConfigFile,
+    isMigrationFile: change.isMigrationFile,
+    isDependencyFile: change.isDependencyFile,
+    riskTags: change.riskTags
+  };
+}
+
+async function replaceFileChanges(
+  db: AnalysisPersistence,
+  analysisRunId: string,
+  fileChanges: ParsedFileChange[] | undefined
+) {
+  if (fileChanges === undefined) {
+    return;
+  }
+
+  if (!db.fileChange) {
+    throw new Error("File change persistence is not available.");
+  }
+
+  await db.fileChange.deleteMany({
+    where: {
+      analysisRunId
+    }
+  });
+
+  if (fileChanges.length === 0) {
+    return;
+  }
+
+  await db.fileChange.createMany({
+    data: fileChanges.map((change) =>
+      toFileChangeCreateManyInput(analysisRunId, change)
+    )
+  });
+}
 
 export async function defaultAnalysisExecutor(): Promise<SkippedAnalysisResult> {
   return {
@@ -184,6 +266,8 @@ export async function processPrAnalysisJob({
       pullRequest,
       analysisRun
     });
+
+    await replaceFileChanges(db, analysisRun.id, result.fileChanges);
 
     if (result.status === "skipped") {
       const updatedRun = await db.analysisRun.update({

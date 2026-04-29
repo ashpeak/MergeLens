@@ -263,6 +263,7 @@ reviewforge/
         workers/
         queues/
         github/
+        diff/
         ai/
         risk/
         db/

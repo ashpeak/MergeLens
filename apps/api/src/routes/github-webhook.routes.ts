@@ -7,7 +7,9 @@ import {
 } from "../services/github-webhook.service.js";
 import { verifyGitHubWebhookSignature } from "../github/webhook-verifier.js";
 
-export type GithubWebhookRouteOptions = GitHubWebhookServiceDependencies;
+export type GithubWebhookRouteOptions = GitHubWebhookServiceDependencies & {
+  webhookSecret?: string;
+};
 
 function readHeader(request: FastifyRequest, name: string) {
   const value = request.headers[name];
@@ -26,7 +28,9 @@ export async function registerGithubWebhookRoutes(
       }
     },
     async (request, reply) => {
-      if (!env.GITHUB_WEBHOOK_SECRET) {
+      const webhookSecret = options.webhookSecret ?? env.GITHUB_WEBHOOK_SECRET;
+
+      if (!webhookSecret) {
         request.log.error("GITHUB_WEBHOOK_SECRET is not configured");
         return reply.code(500).send({
           error: "webhook_secret_not_configured"
@@ -54,7 +58,7 @@ export async function registerGithubWebhookRoutes(
       const isValidSignature = verifyGitHubWebhookSignature({
         rawBody,
         signature,
-        secret: env.GITHUB_WEBHOOK_SECRET
+        secret: webhookSecret
       });
 
       if (!isValidSignature) {
@@ -67,7 +71,8 @@ export async function registerGithubWebhookRoutes(
         deliveryId,
         eventName,
         payload: request.body,
-        ...options
+        db: options.db,
+        queue: options.queue
       });
 
       return reply.code(202).send(result);
