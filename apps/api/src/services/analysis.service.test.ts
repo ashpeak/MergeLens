@@ -160,6 +160,21 @@ describe("analysis service", () => {
 
   it("replaces persisted file changes when an executor returns parsed diff output", async () => {
     const { db } = createDbMock();
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Payment and migration risk detected.",
+        riskLevel: "Critical",
+        mainRisks: ["Payment-related files were changed."],
+        affectedModules: ["routes", "prisma"],
+        suggestedTests: ["payment.routes.test.ts"],
+        reviewerChecklist: ["Review payment route behavior."],
+        possibleBreakingChanges: ["Checkout payments may fail."],
+        suggestedImprovements: ["Add regression tests."],
+        finalRecommendation: "Review carefully before merge."
+      }
+    });
 
     await processPrAnalysisJob({
       payload,
@@ -194,7 +209,8 @@ describe("analysis service", () => {
             riskTags: ["database", "migration"]
           }
         ]
-      })
+      }),
+      reportGenerator
     });
 
     expect(db.fileChange?.deleteMany).toHaveBeenCalledWith({
@@ -261,8 +277,30 @@ describe("analysis service", () => {
             risk: expect.objectContaining({
               score: 85,
               level: RiskLevel.CRITICAL
-            })
+            }),
+            report: expect.objectContaining({
+              summary: "Payment and migration risk detected.",
+              riskLevel: "Critical"
+            }),
+            ai: {
+              provider: "mock",
+              isFallback: false
+            }
           })
+        })
+      })
+    );
+    expect(reportGenerator).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: expect.objectContaining({
+          fullName: "acme/checkout-service"
+        }),
+        pullRequest: expect.objectContaining({
+          title: "Update checkout validation"
+        }),
+        risk: expect.objectContaining({
+          score: 85,
+          level: "Critical"
         })
       })
     );

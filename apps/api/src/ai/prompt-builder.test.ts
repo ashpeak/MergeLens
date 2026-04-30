@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+
+import { RiskFindingSeverity, RiskLevel } from "../generated/prisma/enums.js";
+import type { PullRequest, Repository } from "../generated/prisma/client.js";
+import type { ParsedFileChange } from "../diff/diff-parser.js";
+import type { RiskAssessment } from "../risk/risk-engine.js";
+import {
+  buildReportGenerationInput,
+  buildReportPrompt,
+  selectDiffSnippets
+} from "./prompt-builder.js";
+
+const repository = {
+  id: "repository-uuid",
+  githubRepositoryId: BigInt(987654),
+  installationId: "installation-uuid",
+  owner: "acme",
+  name: "checkout-service",
+  fullName: "acme/checkout-service",
+  defaultBranch: "main",
+  isActive: true,
+  createdAt: new Date(),
+  updatedAt: new Date()
+} satisfies Repository;
+
+const pullRequest = {
+  id: "pull-request-uuid",
+  repositoryId: "repository-uuid",
+  number: 42,
+  title: "Update checkout validation",
+  body: "Adds payment validation rules",
+  authorLogin: "developer",
+  baseBranch: "main",
+  headBranch: "checkout-validation",
+  baseSha: "base-sha",
+  headSha: "head-sha",
+  state: "open",
+  isDraft: false,
+  openedAt: new Date(),
+  closedAt: null,
+  mergedAt: null,
+  githubUpdatedAt: new Date(),
+  createdAt: new Date(),
+  updatedAt: new Date()
+} satisfies PullRequest;
+
+function change(overrides: Partial<ParsedFileChange>): ParsedFileChange {
+  return {
+    path: "apps/api/src/routes/payment.routes.ts",
+    status: "modified",
+    additions: 12,
+    deletions: 4,
+    totalChanges: 16,
+    patch: "@@ -1,3 +1,4 @@\n+const value = 1;",
+    isTestFile: false,
+    isConfigFile: false,
+    isMigrationFile: false,
+    isDependencyFile: false,
+    riskTags: ["payment", "api-route"],
+    ...overrides
+  };
+}
+
+const risk = {
+  score: 72,
+  rawScore: 72,
+  level: RiskLevel.HIGH,
+  findings: [
+    {
+      code: "PAYMENT_CHANGED",
+      severity: RiskFindingSeverity.HIGH,
+      points: 25,
+      message: "Payment-related files were changed."
+    }
+  ],
+  reasons: ["Payment-related files were changed."],
+  metrics: {
+    changedFileCount: 2,
+    productionFileCount: 1,
+    testFileCount: 1,
+    totalLineChanges: 20
+  }
+} satisfies RiskAssessment;
+
+describe("prompt builder", () => {
+  it("builds compact report generation input from deterministic analysis", () => {
+    const input = buildReportGenerationInput({
+      repository,
+      pullRequest,
+      fileChanges: [
+        change({ path: "apps/api/src/routes/payment.routes.ts" }),
+        change({
+          path: "apps/api/src/routes/payment.routes.test.ts",
+          isTestFile: true,
+          riskTags: []
+        })
+      ],
+      risk,
+      suggestedTests: ["payment.routes.test.ts"]
+    });
+
+    expect(input).toMatchObject({
+      repository: {
+        fullName: "acme/checkout-service"
+      },
+      pullRequest: {
+        title: "Update checkout validation",
+        author: "developer"
+      },
+      changeSummary: {
+        changedFiles: 2,
+        additions: 24,
+        deletions: 8,
+        riskTags: ["api-route", "payment"]
+      },
+      risk: {
+        level: "High",
+        score: 72,
+        reasons: ["Payment-related files were changed."]
+      },
+      affectedModules: ["routes"],
+      suggestedTests: ["payment.routes.test.ts"]
+    });
+  });
+
+  it("selects high-risk snippets, skips dependency patches, and truncates lines", () => {
+    const snippets = selectDiffSnippets(
+      [
+        change({
+          path: "package-lock.json",
+          isDependencyFile: true,
+          riskTags: ["dependency"],
+          patch: "+lockfile"
+        }),
+        change({
+          path: "apps/api/src/auth/session.ts",
+          riskTags: ["auth", "security"],
+          patch: Array.from({ length: 90 }, (_, index) => `+line ${index}`).join(
+            "\n"
+          )
+        }),
+        change({
+          path: "apps/api/src/components/button.ts",
+          riskTags: [],
+          patch: "+button"
+        })
+      ],
+      {
+        maxDiffSnippets: 1,
+        maxSnippetLines: 3
+      }
+    );
+
+    expect(snippets).toEqual([
+      {
+        path: "apps/api/src/auth/session.ts",
+        riskTags: ["auth", "security"],
+        patch: "+line 0\n+line 1\n+line 2"
+      }
+    ]);
+  });
+
+  it("builds a prompt that contains only the compact context", () => {
+    const input = buildReportGenerationInput({
+      repository,
+      pullRequest,
+      fileChanges: [change({})],
+      risk
+    });
+
+    const prompt = buildReportPrompt(input);
+
+    expect(prompt.system).toContain("structured pull request risk report");
+    expect(prompt.user).toContain("acme/checkout-service");
+    expect(prompt.user).not.toContain("node_modules");
+  });
+});

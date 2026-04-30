@@ -1,4 +1,12 @@
 import {
+  generateReviewForgeReport,
+  type AiReportGenerationResult
+} from "../ai/llm-client.js";
+import {
+  buildReportGenerationInput,
+  type ReportGenerationInput
+} from "../ai/prompt-builder.js";
+import {
   Prisma,
   type AnalysisRun,
   type PullRequest,
@@ -75,6 +83,7 @@ export type CompletedAnalysisResult = {
   status: "completed";
   fileChanges?: ParsedFileChange[];
   risk?: RiskAssessment;
+  suggestedTests?: string[];
   riskScore?: number;
   riskLevel?: RiskLevel;
   reportJson?: Prisma.InputJsonValue;
@@ -96,10 +105,15 @@ export type AnalysisExecutor = (
   context: AnalysisExecutionContext
 ) => Promise<AnalysisExecutionResult>;
 
+export type AiReportGenerator = (
+  input: ReportGenerationInput
+) => Promise<AiReportGenerationResult>;
+
 export type ProcessPrAnalysisJobOptions = {
   payload: PrAnalysisJobPayload;
   db?: AnalysisPersistence;
   executor?: AnalysisExecutor;
+  reportGenerator?: AiReportGenerator;
 };
 
 export type ProcessPrAnalysisJobResult =
@@ -230,7 +244,10 @@ async function replaceRiskFindings(
   });
 }
 
-function buildRiskReportJson(risk: RiskAssessment) {
+function buildAnalysisReportJson(
+  risk: RiskAssessment,
+  aiReport?: AiReportGenerationResult
+): Prisma.InputJsonValue {
   return {
     risk: {
       score: risk.score,
@@ -238,7 +255,21 @@ function buildRiskReportJson(risk: RiskAssessment) {
       level: risk.level,
       reasons: risk.reasons,
       metrics: risk.metrics
-    }
+    },
+    ...(aiReport
+      ? {
+          report: aiReport.report,
+          ai: {
+            provider: aiReport.provider,
+            isFallback: aiReport.isFallback,
+            ...(aiReport.errorMessage
+              ? {
+                  errorMessage: aiReport.errorMessage
+                }
+              : {})
+          }
+        }
+      : {})
   };
 }
 
@@ -256,7 +287,8 @@ export async function defaultAnalysisExecutor(): Promise<SkippedAnalysisResult> 
 export async function processPrAnalysisJob({
   payload,
   db = prisma,
-  executor = defaultAnalysisExecutor
+  executor = defaultAnalysisExecutor,
+  reportGenerator = generateReviewForgeReport
 }: ProcessPrAnalysisJobOptions): Promise<ProcessPrAnalysisJobResult> {
   const repository = await db.repository.findUnique({
     where: {
@@ -366,6 +398,19 @@ export async function processPrAnalysisJob({
 
     await replaceRiskFindings(db, analysisRun.id, riskAssessment?.findings);
 
+    const aiReport =
+      riskAssessment && result.fileChanges && !result.reportJson
+        ? await reportGenerator(
+            buildReportGenerationInput({
+              repository,
+              pullRequest,
+              fileChanges: result.fileChanges,
+              risk: riskAssessment,
+              suggestedTests: result.suggestedTests
+            })
+          )
+        : undefined;
+
     const updatedRun = await db.analysisRun.update({
       where: {
         id: analysisRun.id
@@ -376,7 +421,9 @@ export async function processPrAnalysisJob({
         riskLevel: riskAssessment?.level ?? result.riskLevel,
         reportJson:
           result.reportJson ??
-          (riskAssessment ? buildRiskReportJson(riskAssessment) : undefined),
+          (riskAssessment
+            ? buildAnalysisReportJson(riskAssessment, aiReport)
+            : undefined),
         githubCommentId: result.githubCommentId,
         completedAt: new Date(),
         errorMessage: null
