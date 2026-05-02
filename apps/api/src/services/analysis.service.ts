@@ -17,6 +17,10 @@ import {
   FileChangeStatus,
   type RiskLevel
 } from "../generated/prisma/enums.js";
+import type {
+  PostOrUpdateReviewForgeCommentResult,
+  ReviewForgePrCommentInput
+} from "../github/pr-comment.service.js";
 import { prisma } from "../db/prisma.js";
 import type {
   ParsedFileChange,
@@ -109,11 +113,19 @@ export type AiReportGenerator = (
   input: ReportGenerationInput
 ) => Promise<AiReportGenerationResult>;
 
+export type GitHubPrCommentPoster = (
+  input: ReviewForgePrCommentInput & {
+    owner: string;
+    repo: string;
+  }
+) => Promise<PostOrUpdateReviewForgeCommentResult>;
+
 export type ProcessPrAnalysisJobOptions = {
   payload: PrAnalysisJobPayload;
   db?: AnalysisPersistence;
   executor?: AnalysisExecutor;
   reportGenerator?: AiReportGenerator;
+  commentPoster?: GitHubPrCommentPoster;
 };
 
 export type ProcessPrAnalysisJobResult =
@@ -124,6 +136,11 @@ export type ProcessPrAnalysisJobResult =
   | {
       status: "completed";
       analysisRunId: string;
+    }
+  | {
+      status: "comment_failed";
+      analysisRunId: string;
+      reason: string;
     }
   | {
       status: "skipped";
@@ -288,7 +305,8 @@ export async function processPrAnalysisJob({
   payload,
   db = prisma,
   executor = defaultAnalysisExecutor,
-  reportGenerator = generateReviewForgeReport
+  reportGenerator = generateReviewForgeReport,
+  commentPoster
 }: ProcessPrAnalysisJobOptions): Promise<ProcessPrAnalysisJobResult> {
   const repository = await db.repository.findUnique({
     where: {
@@ -429,6 +447,63 @@ export async function processPrAnalysisJob({
         errorMessage: null
       }
     });
+
+    if (
+      commentPoster &&
+      riskAssessment &&
+      aiReport &&
+      !result.githubCommentId
+    ) {
+      try {
+        const commentResult = await commentPoster({
+          owner: repository.owner,
+          repo: repository.name,
+          repositoryId: repository.id,
+          pullRequestNumber: pullRequest.number,
+          headSha: payload.headSha,
+          riskScore: riskAssessment.score,
+          riskLevel: riskAssessment.level,
+          report: aiReport.report
+        });
+
+        await db.analysisRun.update({
+          where: {
+            id: updatedRun.id
+          },
+          data: {
+            status: AnalysisStatus.COMPLETED,
+            githubCommentId: commentResult.commentId,
+            errorMessage: null
+          }
+        });
+
+        return {
+          status: "completed",
+          analysisRunId: updatedRun.id
+        };
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error
+            ? error.message
+            : "Unknown GitHub PR comment posting error";
+
+        await db.analysisRun.update({
+          where: {
+            id: updatedRun.id
+          },
+          data: {
+            status: AnalysisStatus.COMMENT_FAILED,
+            errorMessage
+          }
+        });
+
+        return {
+          status: "comment_failed",
+          analysisRunId: updatedRun.id,
+          reason: errorMessage
+        };
+      }
+    }
 
     return {
       status: "completed",

@@ -306,6 +306,141 @@ describe("analysis service", () => {
     );
   });
 
+  it("posts the generated report to GitHub and stores the comment ID", async () => {
+    const { db } = createDbMock();
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Payment route risk detected.",
+        riskLevel: "High",
+        mainRisks: ["Payment-related files were changed."],
+        affectedModules: ["routes"],
+        suggestedTests: ["payment.routes.test.ts"],
+        reviewerChecklist: ["Review payment behavior."],
+        possibleBreakingChanges: ["Checkout may fail."],
+        suggestedImprovements: ["Add regression tests."],
+        finalRecommendation: "Review carefully before merge."
+      }
+    });
+    const commentPoster = vi.fn().mockResolvedValue({
+      action: "created",
+      commentId: "98765"
+    });
+
+    const result = await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [
+          {
+            path: "apps/api/src/routes/payment.routes.ts",
+            status: "modified",
+            additions: 10,
+            deletions: 2,
+            totalChanges: 12,
+            isTestFile: false,
+            isConfigFile: false,
+            isMigrationFile: false,
+            isDependencyFile: false,
+            riskTags: ["api-route", "payment"]
+          }
+        ]
+      }),
+      reportGenerator,
+      commentPoster
+    });
+
+    expect(result).toEqual({
+      status: "completed",
+      analysisRunId: "analysis-run-uuid"
+    });
+    expect(commentPoster).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: "acme",
+        repo: "checkout-service",
+        repositoryId: "repository-uuid",
+        pullRequestNumber: 42,
+        headSha: "head-sha",
+        riskScore: 65,
+        riskLevel: RiskLevel.HIGH,
+        report: expect.objectContaining({
+          summary: "Payment route risk detected."
+        })
+      })
+    );
+    expect(db.analysisRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: AnalysisStatus.COMPLETED,
+          githubCommentId: "98765",
+          errorMessage: null
+        })
+      })
+    );
+  });
+
+  it("marks the run comment_failed when GitHub comment posting fails after report persistence", async () => {
+    const { db } = createDbMock();
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Payment route risk detected.",
+        riskLevel: "High",
+        mainRisks: ["Payment-related files were changed."],
+        affectedModules: ["routes"],
+        suggestedTests: ["payment.routes.test.ts"],
+        reviewerChecklist: ["Review payment behavior."],
+        possibleBreakingChanges: ["Checkout may fail."],
+        suggestedImprovements: ["Add regression tests."],
+        finalRecommendation: "Review carefully before merge."
+      }
+    });
+    const commentPoster = vi
+      .fn()
+      .mockRejectedValue(new Error("GitHub permission denied"));
+
+    const result = await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [
+          {
+            path: "apps/api/src/routes/payment.routes.ts",
+            status: "modified",
+            additions: 10,
+            deletions: 2,
+            totalChanges: 12,
+            isTestFile: false,
+            isConfigFile: false,
+            isMigrationFile: false,
+            isDependencyFile: false,
+            riskTags: ["api-route", "payment"]
+          }
+        ]
+      }),
+      reportGenerator,
+      commentPoster
+    });
+
+    expect(result).toEqual({
+      status: "comment_failed",
+      analysisRunId: "analysis-run-uuid",
+      reason: "GitHub permission denied"
+    });
+    expect(db.analysisRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: AnalysisStatus.COMMENT_FAILED,
+          errorMessage: "GitHub permission denied"
+        })
+      })
+    );
+  });
+
   it("does not rerun completed analysis for the same PR head SHA", async () => {
     const completedAnalysisRun = createAnalysisRun({
       status: AnalysisStatus.COMPLETED,
