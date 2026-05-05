@@ -426,6 +426,19 @@ Set the same webhook secret in GitHub and `GITHUB_WEBHOOK_SECRET`.
 
 ---
 
+## Dashboard API
+
+The Next.js dashboard reads from the API server. Key MVP endpoints:
+
+- `GET /api/dashboard` - dashboard overview, repositories, recent PRs, and latest analyses
+- `GET /api/dashboard/analyses/:analysisId` - detailed report data for one analysis run
+- `GET /api/demo/dashboard` - recruiter-friendly demo dashboard data
+- `GET /api/demo/dashboard/analyses/:analysisId` - demo analysis detail
+
+When the real dashboard data is empty or unavailable, the web app falls back to the clearly labeled demo dashboard data.
+
+---
+
 ## Example PR report
 
 ```md

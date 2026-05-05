@@ -4,12 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "dev": "echo \"Web app scaffold is ready; Next.js will be added in a later milestone\"",
+    "build": "next build",
+    "dev": "next dev -p 3000",
+    "start": "next start -p 3000",
     "test": "echo \"No web tests configured yet\"",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@reviewforge/shared": "0.1.0"
+    "@reviewforge/shared": "0.1.0",
+    "lucide-react": "^1.24.0",
+    "next": "^16.2.10",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3"
   }
 }
