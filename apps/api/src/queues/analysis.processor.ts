@@ -8,6 +8,10 @@ import {
   processPrAnalysisJob,
   type ProcessPrAnalysisJobResult
 } from "../services/analysis.service.js";
+import {
+  createGitHubPrCommentPoster,
+  executeGitHubPrAnalysis
+} from "../services/pr-analysis.executor.js";
 
 export type PrAnalysisQueueJob = Job<
   PrAnalysisJobPayload,
@@ -17,6 +21,8 @@ export type PrAnalysisQueueJob = Job<
 
 export async function processPrAnalysisQueueJob(job: PrAnalysisQueueJob) {
   return processPrAnalysisJob({
-    payload: job.data
+    payload: job.data,
+    executor: executeGitHubPrAnalysis,
+    commentPoster: await createGitHubPrCommentPoster(job.data.installationId)
   });
 }

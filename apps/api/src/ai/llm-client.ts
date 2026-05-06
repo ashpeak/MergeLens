@@ -1,13 +1,19 @@
 import { env } from "../config/env.js";
 import { RiskLevel } from "../generated/prisma/enums.js";
-import type { ReportGenerationInput } from "./prompt-builder.js";
+import { buildReportPrompt, type ReportGenerationInput } from "./prompt-builder.js";
+import { createGoogleAccessToken } from "./google-auth.js";
 import {
   createFallbackReport,
   validateReviewForgeReport,
   type ReviewForgeReport
 } from "./report-schema.js";
 
-export type LlmProviderName = "mock" | "gemini" | "openai" | "anthropic";
+export type LlmProviderName =
+  | "mock"
+  | "vertex"
+  | "gemini"
+  | "openai"
+  | "anthropic";
 
 export type LlmProvider = {
   name: LlmProviderName;
@@ -80,12 +86,102 @@ export class MockLlmProvider implements LlmProvider {
 }
 
 class UnsupportedLlmProvider implements LlmProvider {
-  constructor(readonly name: Exclude<LlmProviderName, "mock">) {}
+  constructor(readonly name: Exclude<LlmProviderName, "mock" | "vertex">) {}
 
   async generateReport(): Promise<never> {
     throw new Error(
-      `${this.name} provider adapter is not implemented yet. Set LLM_PROVIDER=mock for local MVP analysis.`
+      `${this.name} provider adapter is not implemented yet. Use LLM_PROVIDER=vertex for real local AI generation or LLM_PROVIDER=mock only for explicit tests and demo paths.`
     );
+  }
+}
+
+function extractJsonFromText(text: string) {
+  const trimmedText = text.trim();
+  const fencedMatch = trimmedText.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const jsonText = fencedMatch?.[1] ?? trimmedText;
+
+  return JSON.parse(jsonText);
+}
+
+export class VertexAiLlmProvider implements LlmProvider {
+  readonly name = "vertex" as const;
+
+  constructor(
+    private readonly options: {
+      projectId?: string;
+      location?: string;
+      model?: string;
+      accessToken?: string;
+      fetchImpl?: typeof fetch;
+    } = {}
+  ) {}
+
+  async generateReport(input: ReportGenerationInput): Promise<unknown> {
+    const projectId = this.options.projectId ?? env.VERTEX_AI_PROJECT_ID;
+    const location = this.options.location ?? env.VERTEX_AI_LOCATION;
+    const model = this.options.model ?? env.VERTEX_AI_MODEL;
+
+    if (!projectId) {
+      throw new Error("VERTEX_AI_PROJECT_ID is required when LLM_PROVIDER=vertex.");
+    }
+
+    const accessToken =
+      this.options.accessToken ??
+      (await createGoogleAccessToken({
+        credentialsFile: env.GOOGLE_APPLICATION_CREDENTIALS,
+        credentialsJson: env.GOOGLE_SERVICE_ACCOUNT_JSON,
+        fetchImpl: this.options.fetchImpl
+      }));
+    const prompt = buildReportPrompt(input);
+    const response = await (this.options.fetchImpl ?? fetch)(
+      `https://${location}-aiplatform.googleapis.com/v1/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`
+                }
+              ]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json"
+          }
+        })
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        `Vertex AI request failed: ${response.status} ${response.statusText} ${await response.text()}`
+      );
+    }
+
+    const body = (await response.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string;
+          }>;
+        };
+      }>;
+    };
+    const text = body.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (!text) {
+      throw new Error("Vertex AI response did not include report text.");
+    }
+
+    return extractJsonFromText(text);
   }
 }
 
@@ -95,6 +191,8 @@ export function createLlmProvider(
   switch (providerName) {
     case "mock":
       return new MockLlmProvider();
+    case "vertex":
+      return new VertexAiLlmProvider();
     case "gemini":
     case "openai":
     case "anthropic":

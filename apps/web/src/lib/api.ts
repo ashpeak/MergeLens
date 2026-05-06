@@ -31,27 +31,25 @@ function hasDashboardData(home: DashboardHomeDto) {
 }
 
 export async function getDashboardHome() {
-  try {
-    const home = await fetchJson<DashboardHomeDto>("/api/dashboard");
+  return fetchJson<DashboardHomeDto>("/api/dashboard");
+}
 
-    if (hasDashboardData(home)) {
-      return home;
-    }
-  } catch {
-    // Demo data keeps the dashboard useful when the API or database is empty.
-  }
-
+export async function getDemoDashboardHome() {
   return fetchJson<DashboardHomeDto>("/api/demo/dashboard");
 }
 
+export function dashboardHasData(home: DashboardHomeDto) {
+  return hasDashboardData(home);
+}
+
 export async function getAnalysisDetail(analysisId: string) {
-  try {
-    return await fetchJson<DashboardAnalysisDetailDto>(
-      `/api/dashboard/analyses/${analysisId}`
-    );
-  } catch {
-    return fetchJson<DashboardAnalysisDetailDto>(
-      `/api/demo/dashboard/analyses/${analysisId}`
-    );
-  }
+  return fetchJson<DashboardAnalysisDetailDto>(
+    `/api/dashboard/analyses/${analysisId}`
+  );
+}
+
+export async function getDemoAnalysisDetail(analysisId: string) {
+  return fetchJson<DashboardAnalysisDetailDto>(
+    `/api/demo/dashboard/analyses/${analysisId}`
+  );
 }

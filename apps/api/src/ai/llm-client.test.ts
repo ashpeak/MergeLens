@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  VertexAiLlmProvider,
   createLlmProvider,
   generateReviewForgeReport,
   type LlmProvider
@@ -81,5 +82,65 @@ describe("LLM client abstraction", () => {
       isFallback: true
     });
     expect(result.errorMessage).toContain("not implemented yet");
+  });
+
+  it("generates a structured report with Vertex AI", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      summary: "Vertex generated summary.",
+                      riskLevel: "High",
+                      mainRisks: ["Payment-related files were changed."],
+                      affectedModules: ["routes"],
+                      suggestedTests: ["payment.routes.test.ts"],
+                      reviewerChecklist: ["Review payment route behavior."],
+                      possibleBreakingChanges: ["Checkout payments may fail."],
+                      suggestedImprovements: ["Add regression tests."],
+                      finalRecommendation: "Review carefully before merge."
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        {
+          status: 200
+        }
+      )
+    );
+    const provider = new VertexAiLlmProvider({
+      projectId: "reviewforge-project",
+      location: "us-central1",
+      model: "gemini-1.5-flash",
+      accessToken: "gcp-access-token",
+      fetchImpl
+    });
+
+    const result = await generateReviewForgeReport(input, provider);
+
+    expect(result).toMatchObject({
+      provider: "vertex",
+      isFallback: false,
+      report: {
+        summary: "Vertex generated summary.",
+        riskLevel: "High"
+      }
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "https://us-central1-aiplatform.googleapis.com/v1/projects/reviewforge-project/locations/us-central1/publishers/google/models/gemini-1.5-flash:generateContent",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          authorization: "Bearer gcp-access-token"
+        })
+      })
+    );
   });
 });

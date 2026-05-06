@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ArrowLeft, GitBranch, MessageSquare, ShieldAlert } from "lucide-react";
 
+import type { DashboardAnalysisDetailDto } from "@reviewforge/shared";
+
 import { getAnalysisDetail } from "../../../lib/api";
 import {
   formatDate,
@@ -19,15 +21,28 @@ export default async function AnalysisDetailPage({
 }) {
   const { analysisId } = await params;
   const analysis = await getAnalysisDetail(analysisId);
+
+  return <AnalysisDetailContent analysis={analysis} backHref="/" backLabel="Dashboard" />;
+}
+
+export function AnalysisDetailContent({
+  analysis,
+  backHref,
+  backLabel
+}: {
+  analysis: DashboardAnalysisDetailDto;
+  backHref: string;
+  backLabel: string;
+}) {
   const report = analysis.report;
 
   return (
     <main className="app-shell">
       <header className="topbar">
         <div>
-          <Link className="back-link" href="/">
+          <Link className="back-link" href={backHref}>
             <ArrowLeft size={16} />
-            Dashboard
+            {backLabel}
           </Link>
           <p className="eyebrow">
             {analysis.repositoryFullName} · PR #{analysis.pullRequestNumber}

@@ -3,15 +3,17 @@ import type { ReactNode } from "react";
 import {
   Activity,
   AlertTriangle,
+  Code2,
   Database,
   GitPullRequest,
+  KeyRound,
   RefreshCw,
   ShieldCheck
 } from "lucide-react";
 
 import { REVIEWFORGE_APP_NAME } from "@reviewforge/shared";
 
-import { getDashboardHome } from "../lib/api";
+import { dashboardHasData, getDashboardHome } from "../lib/api";
 import {
   formatDate,
   formatRiskLevel,
@@ -23,7 +25,30 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const home = await getDashboardHome();
+  let home: Awaited<ReturnType<typeof getDashboardHome>>;
+
+  try {
+    home = await getDashboardHome();
+  } catch (error) {
+    return <SetupRequired apiUnavailable />;
+  }
+
+  if (!dashboardHasData(home)) {
+    return <SetupRequired />;
+  }
+
+  return <DashboardContent home={home} />;
+}
+
+export function DashboardContent({
+  home,
+  analysisBasePath = "/analyses",
+  dashboardHref = "/"
+}: {
+  home: Awaited<ReturnType<typeof getDashboardHome>>;
+  analysisBasePath?: string;
+  dashboardHref?: string;
+}) {
   const { overview } = home;
 
   return (
@@ -35,7 +60,11 @@ export default async function DashboardPage() {
         </div>
         <div className="topbar-actions">
           {home.demo ? <span className="demo-badge">Demo data</span> : null}
-          <Link className="icon-button" href="/" aria-label="Refresh dashboard">
+          <Link
+            className="icon-button"
+            href={dashboardHref}
+            aria-label="Refresh dashboard"
+          >
             <RefreshCw size={18} />
           </Link>
         </div>
@@ -174,7 +203,7 @@ export default async function DashboardPage() {
             {home.analyses.map((analysis) => (
               <Link
                 className="list-item linked"
-                href={`/analyses/${analysis.id}`}
+                href={`${analysisBasePath}/${analysis.id}`}
                 key={analysis.id}
               >
                 <div>
@@ -195,10 +224,104 @@ export default async function DashboardPage() {
 
       <footer className="footer-note">
         <Activity size={16} />
-        Dashboard data is served by the ReviewForge API. Empty databases fall
-        back to clearly labeled demo data.
+        Dashboard data is served by the ReviewForge API from PostgreSQL.
       </footer>
     </main>
+  );
+}
+
+function SetupRequired({ apiUnavailable = false }: { apiUnavailable?: boolean }) {
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">
+            {apiUnavailable ? "API unavailable" : "Setup required"}
+          </p>
+          <h1>
+            {apiUnavailable
+              ? "Start the ReviewForge API"
+              : "Connect ReviewForge to GitHub"}
+          </h1>
+        </div>
+        <div className="topbar-actions">
+          <Link className="icon-button" href="/demo">
+            View demo
+          </Link>
+        </div>
+      </header>
+
+      <section className="setup-grid">
+        <div className="panel wide">
+          <div className="panel-header">
+            <div>
+              <h2>No repositories are connected yet</h2>
+              <p>
+                {apiUnavailable
+                  ? "The dashboard could not reach the API server. Start the API and worker processes before expecting live repository data."
+                  : "The main dashboard now shows real database-backed analysis only. Create and install a GitHub App, then open or update a pull request to trigger analysis."}
+              </p>
+            </div>
+          </div>
+          <div className="setup-steps">
+            <SetupStep
+              icon={<Code2 size={20} />}
+              title="Create a GitHub App"
+              detail="Set webhook URL to /api/github/webhooks, subscribe to Pull request events, and grant Pull requests, Contents, Metadata, and Issues permissions."
+            />
+            <SetupStep
+              icon={<KeyRound size={20} />}
+              title="Configure credentials"
+              detail="Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, VERTEX_AI_PROJECT_ID, and a Google service account credential in apps/api/.env."
+            />
+            <SetupStep
+              icon={<GitPullRequest size={20} />}
+              title="Trigger a real PR event"
+              detail="Install the GitHub App on a repository and open, reopen, mark ready, or synchronize a pull request."
+            />
+          </div>
+        </div>
+
+        <aside className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>Account access</h2>
+              <p>Authentication is not faked.</p>
+            </div>
+          </div>
+          <div className="setup-copy">
+            <p>
+              GitHub OAuth login is not enabled until GITHUB_CLIENT_ID and
+              GITHUB_CLIENT_SECRET are configured. The dashboard does not create
+              pretend accounts.
+            </p>
+            <Link className="primary-link" href="/login">
+              Open login setup
+            </Link>
+          </div>
+        </aside>
+      </section>
+    </main>
+  );
+}
+
+function SetupStep({
+  icon,
+  title,
+  detail
+}: {
+  icon: ReactNode;
+  title: string;
+  detail: string;
+}) {
+  return (
+    <article className="setup-step">
+      <div className="metric-icon">{icon}</div>
+      <div>
+        <strong>{title}</strong>
+        <p>{detail}</p>
+      </div>
+    </article>
   );
 }
 

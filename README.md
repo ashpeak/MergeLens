@@ -369,10 +369,15 @@ GITHUB_WEBHOOK_SECRET=
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 
-LLM_PROVIDER=gemini
+LLM_PROVIDER=vertex
 GEMINI_API_KEY=
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
+VERTEX_AI_PROJECT_ID=
+VERTEX_AI_LOCATION=us-central1
+VERTEX_AI_MODEL=gemini-1.5-flash
+GOOGLE_APPLICATION_CREDENTIALS=
+GOOGLE_SERVICE_ACCOUNT_JSON=
 
 APP_BASE_URL=http://localhost:3000
 API_BASE_URL=http://localhost:4000
@@ -391,7 +396,28 @@ Do not commit real secrets. Local `.env` files should contain development defaul
 
 ## GitHub App setup
 
-Create a GitHub App from GitHub Developer Settings.
+Create a GitHub App from GitHub Developer Settings. For local development, expose the API server with a tunnel such as ngrok or Cloudflare Tunnel and use that public URL as the webhook target.
+
+### Required app settings
+
+Use these values for local development:
+
+```text
+GitHub App name: ReviewForge Local
+Homepage URL: http://localhost:3000
+Webhook URL: https://<your-tunnel-url>/api/github/webhooks
+Webhook secret: any strong random string, also set as GITHUB_WEBHOOK_SECRET
+```
+
+Generate a private key for the app, then set:
+
+```env
+GITHUB_APP_ID=<numeric app id>
+GITHUB_APP_PRIVATE_KEY="<private key with \n escaped newlines>"
+GITHUB_WEBHOOK_SECRET=<same secret configured in GitHub>
+```
+
+Install the GitHub App on the repositories you want ReviewForge to analyze.
 
 ### Required permissions
 
@@ -412,6 +438,8 @@ Subscribe to:
 - Pull request
 - Issue comment later, if slash commands are added
 
+Supported pull request actions are `opened`, `synchronize`, `reopened`, and `ready_for_review`.
+
 ### Local webhook testing
 
 Use a tunneling tool such as ngrok or Cloudflare Tunnel.
@@ -426,16 +454,41 @@ Set the same webhook secret in GitHub and `GITHUB_WEBHOOK_SECRET`.
 
 ---
 
+## Vertex AI setup
+
+ReviewForge supports Vertex AI for real structured report generation.
+
+1. Create or select a GCP project with Vertex AI enabled.
+2. Create a service account with permission to call Vertex AI prediction APIs.
+3. Create a JSON key for local development.
+4. Configure one of these credential options:
+
+```env
+LLM_PROVIDER=vertex
+VERTEX_AI_PROJECT_ID=<gcp-project-id>
+VERTEX_AI_LOCATION=us-central1
+VERTEX_AI_MODEL=gemini-1.5-flash
+GOOGLE_APPLICATION_CREDENTIALS=C:\absolute\path\to\service-account.json
+```
+
+Alternatively, set `GOOGLE_SERVICE_ACCOUNT_JSON` to the full service account JSON string.
+
+---
+
 ## Dashboard API
 
 The Next.js dashboard reads from the API server. Key MVP endpoints:
 
 - `GET /api/dashboard` - dashboard overview, repositories, recent PRs, and latest analyses
 - `GET /api/dashboard/analyses/:analysisId` - detailed report data for one analysis run
-- `GET /api/demo/dashboard` - recruiter-friendly demo dashboard data
+- `GET /api/demo/dashboard` - explicit recruiter-friendly demo dashboard data
 - `GET /api/demo/dashboard/analyses/:analysisId` - demo analysis detail
 
-When the real dashboard data is empty or unavailable, the web app falls back to the clearly labeled demo dashboard data.
+The main dashboard at `/` shows only real database-backed data. If no GitHub repositories are connected yet, it shows setup instructions. Demo data is only shown on `/demo`.
+
+### Authentication status
+
+ReviewForge does not fake account creation or login. The current `/login` page is a setup page for GitHub OAuth credentials. Before exposing a hosted dashboard with real repository data, implement GitHub OAuth callback handling, secure session cookies, and user-scoped dashboard queries.
 
 ---
 

@@ -16,11 +16,16 @@ const envSchema = z.object({
   GITHUB_CLIENT_ID: z.string().optional().default(""),
   GITHUB_CLIENT_SECRET: z.string().optional().default(""),
   LLM_PROVIDER: z
-    .enum(["mock", "gemini", "openai", "anthropic"])
+    .enum(["mock", "vertex", "gemini", "openai", "anthropic"])
     .default("mock"),
   GEMINI_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
   ANTHROPIC_API_KEY: z.string().optional().default(""),
+  VERTEX_AI_PROJECT_ID: z.string().optional().default(""),
+  VERTEX_AI_LOCATION: z.string().optional().default("us-central1"),
+  VERTEX_AI_MODEL: z.string().optional().default("gemini-1.5-flash"),
+  GOOGLE_APPLICATION_CREDENTIALS: z.string().optional().default(""),
+  GOOGLE_SERVICE_ACCOUNT_JSON: z.string().optional().default(""),
   APP_BASE_URL: z.string().url().default("http://localhost:3000"),
   API_BASE_URL: z.string().url().default("http://localhost:4000")
 });
