@@ -15,6 +15,7 @@ const envSchema = z.object({
   GITHUB_WEBHOOK_SECRET: z.string().optional().default(""),
   GITHUB_CLIENT_ID: z.string().optional().default(""),
   GITHUB_CLIENT_SECRET: z.string().optional().default(""),
+  SESSION_SECRET: z.string().optional().default(""),
   LLM_PROVIDER: z
     .enum(["mock", "vertex", "gemini", "openai", "anthropic"])
     .default("mock"),

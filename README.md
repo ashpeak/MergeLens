@@ -368,6 +368,7 @@ GITHUB_APP_PRIVATE_KEY=
 GITHUB_WEBHOOK_SECRET=
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
+SESSION_SECRET=
 
 LLM_PROVIDER=vertex
 GEMINI_API_KEY=
@@ -404,8 +405,13 @@ Use these values for local development:
 GitHub App name: ReviewForge Local
 Homepage URL: http://localhost:3000
 Webhook URL: https://<your-tunnel-url>/api/github/webhooks
+Callback URL: http://localhost:4000/api/auth/github/callback
 Webhook secret: any strong random string, also set as GITHUB_WEBHOOK_SECRET
 ```
+
+The webhook URL must use an ngrok or Cloudflare Tunnel HTTPS URL because GitHub sends webhook HTTP requests from GitHub servers. The OAuth callback is a browser redirect; for simplest local login, use `http://localhost:4000/api/auth/github/callback` so the API session cookie is stored on the same origin used by `NEXT_PUBLIC_API_BASE_URL=http://localhost:4000`.
+
+If you instead use an ngrok callback URL, set the web app's `NEXT_PUBLIC_API_BASE_URL` to that same ngrok origin so browser session cookies are sent to the same API host.
 
 Generate a private key for the app, then set:
 
@@ -413,6 +419,9 @@ Generate a private key for the app, then set:
 GITHUB_APP_ID=<numeric app id>
 GITHUB_APP_PRIVATE_KEY="<private key with \n escaped newlines>"
 GITHUB_WEBHOOK_SECRET=<same secret configured in GitHub>
+GITHUB_CLIENT_ID=<GitHub App client id>
+GITHUB_CLIENT_SECRET=<GitHub App client secret>
+SESSION_SECRET=<64-byte random hex string>
 ```
 
 Install the GitHub App on the repositories you want ReviewForge to analyze.
@@ -449,6 +458,22 @@ https://<tunnel-url>/api/github/webhooks
 ```
 
 Set the same webhook secret in GitHub and `GITHUB_WEBHOOK_SECRET`.
+
+### Local login testing
+
+Use the GitHub App OAuth callback configured above and start the API/web apps:
+
+```bash
+npm run dev
+```
+
+Then open:
+
+```text
+http://localhost:3000/login
+```
+
+Click **Continue with GitHub**. A successful login creates a hashed session record in PostgreSQL and sets an HTTP-only `reviewforge_session` cookie on the API origin.
 
 ---
 

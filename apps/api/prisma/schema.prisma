@@ -55,13 +55,31 @@ enum TestConfidence {
 
 model User {
   id            String         @id @default(uuid()) @db.Uuid
+  githubUserId  BigInt?        @unique @map("github_user_id")
+  githubLogin   String?        @unique @map("github_login")
   name          String?
   email         String?        @unique
+  avatarUrl     String?        @map("avatar_url")
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
   installations Installation[]
+  sessions      Session[]
 
   @@map("users")
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at")
+  lastUsedAt DateTime? @map("last_used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
 }
 
 model Installation {

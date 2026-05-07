@@ -1,13 +1,26 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { Code2, KeyRound } from "lucide-react";
 
-export default function LoginPage() {
+import { getCurrentUser, githubLoginUrl, githubLogoutUrl } from "../../lib/auth";
+
+export const dynamic = "force-dynamic";
+
+export default async function LoginPage({
+  searchParams
+}: {
+  searchParams?: Promise<{ error?: string }>;
+}) {
+  const headerList = await headers();
+  const auth = await getCurrentUser(headerList.get("cookie") ?? undefined);
+  const params = searchParams ? await searchParams : {};
+
   return (
     <main className="app-shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">Login setup</p>
-          <h1>GitHub OAuth is not configured</h1>
+          <p className="eyebrow">Account access</p>
+          <h1>{auth?.authenticated ? "Signed in" : "Sign in with GitHub"}</h1>
         </div>
         <Link className="icon-button" href="/">
           Dashboard
@@ -18,38 +31,66 @@ export default function LoginPage() {
         <div className="panel wide">
           <div className="panel-header">
             <div>
-              <h2>Required GitHub OAuth settings</h2>
+              <h2>GitHub OAuth</h2>
               <p>
-                ReviewForge should not create fake accounts. Configure OAuth on
-                the same GitHub App before enabling login.
+                ReviewForge uses the GitHub App OAuth credentials and stores a
+                signed HTTP-only session cookie. It does not create fake
+                accounts.
               </p>
             </div>
           </div>
+          {params.error ? (
+            <p className="error-banner">GitHub login failed: {params.error}</p>
+          ) : null}
           <div className="setup-steps">
-            <article className="setup-step">
-              <div className="metric-icon">
-                <Code2 size={20} />
-              </div>
-              <div>
-                <strong>Enable OAuth in the GitHub App</strong>
-                <p>
-                  Set callback URL to http://localhost:3000/api/auth/github/callback
-                  for local development.
-                </p>
-              </div>
-            </article>
-            <article className="setup-step">
-              <div className="metric-icon">
-                <KeyRound size={20} />
-              </div>
-              <div>
-                <strong>Set client credentials</strong>
-                <p>
-                  Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to apps/api/.env.
-                  OAuth route implementation is the next security milestone.
-                </p>
-              </div>
-            </article>
+            {auth?.authenticated ? (
+              <article className="setup-step">
+                <div className="metric-icon">
+                  <KeyRound size={20} />
+                </div>
+                <div>
+                  <strong>{auth.user?.githubLogin ?? auth.user?.email}</strong>
+                  <p>
+                    Your GitHub OAuth session is active. Dashboard data is still
+                    limited to connected installations.
+                  </p>
+                  <a className="primary-link secondary" href={githubLogoutUrl()}>
+                    Sign out
+                  </a>
+                </div>
+              </article>
+            ) : (
+              <>
+                <article className="setup-step">
+                  <div className="metric-icon">
+                    <Code2 size={20} />
+                  </div>
+                  <div>
+                    <strong>Use the GitHub App callback URL</strong>
+                    <p>
+                      The callback URL configured in GitHub must point to
+                      /api/auth/github/callback on the same API origin used by
+                      the dashboard.
+                    </p>
+                  </div>
+                </article>
+                <article className="setup-step">
+                  <div className="metric-icon">
+                    <KeyRound size={20} />
+                  </div>
+                  <div>
+                    <strong>Start OAuth</strong>
+                    <p>
+                      Continue to GitHub, approve the app, and return with a
+                      real ReviewForge session.
+                    </p>
+                  </div>
+                </article>
+                <a className="primary-link" href={githubLoginUrl()}>
+                  Continue with GitHub
+                </a>
+              </>
+            )}
           </div>
         </div>
       </section>
