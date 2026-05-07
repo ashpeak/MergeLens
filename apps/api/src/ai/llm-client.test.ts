@@ -85,42 +85,28 @@ describe("LLM client abstraction", () => {
   });
 
   it("generates a structured report with Vertex AI", async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      summary: "Vertex generated summary.",
-                      riskLevel: "High",
-                      mainRisks: ["Payment-related files were changed."],
-                      affectedModules: ["routes"],
-                      suggestedTests: ["payment.routes.test.ts"],
-                      reviewerChecklist: ["Review payment route behavior."],
-                      possibleBreakingChanges: ["Checkout payments may fail."],
-                      suggestedImprovements: ["Add regression tests."],
-                      finalRecommendation: "Review carefully before merge."
-                    })
-                  }
-                ]
-              }
-            }
-          ]
-        }),
-        {
-          status: 200
-        }
-      )
-    );
+    const generateContent = vi.fn().mockResolvedValue({
+      text: JSON.stringify({
+        summary: "Vertex generated summary.",
+        riskLevel: "High",
+        mainRisks: ["Payment-related files were changed."],
+        affectedModules: ["routes"],
+        suggestedTests: ["payment.routes.test.ts"],
+        reviewerChecklist: ["Review payment route behavior."],
+        possibleBreakingChanges: ["Checkout payments may fail."],
+        suggestedImprovements: ["Add regression tests."],
+        finalRecommendation: "Review carefully before merge."
+      })
+    });
     const provider = new VertexAiLlmProvider({
       projectId: "reviewforge-project",
-      location: "us-central1",
-      model: "gemini-1.5-flash",
-      accessToken: "gcp-access-token",
-      fetchImpl
+      location: "global",
+      model: "gemini-2.5-flash-lite",
+      client: {
+        models: {
+          generateContent
+        }
+      }
     });
 
     const result = await generateReviewForgeReport(input, provider);
@@ -133,14 +119,18 @@ describe("LLM client abstraction", () => {
         riskLevel: "High"
       }
     });
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "https://us-central1-aiplatform.googleapis.com/v1/projects/reviewforge-project/locations/us-central1/publishers/google/models/gemini-1.5-flash:generateContent",
+    expect(generateContent).toHaveBeenCalledWith(
       expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({
-          authorization: "Bearer gcp-access-token"
+        model: "gemini-2.5-flash-lite",
+        config: expect.objectContaining({
+          responseMimeType: "application/json",
+          temperature: 0.2
         })
       })
     );
+    expect(generateContent.mock.calls[0]?.[0].contents).toContain(
+      "Return only valid JSON"
+    );
   });
 });
+

@@ -21,11 +21,12 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
   ANTHROPIC_API_KEY: z.string().optional().default(""),
+  GOOGLE_CLOUD_PROJECT: z.string().optional().default("project-demo-500016"),
+  GOOGLE_CLOUD_LOCATION: z.string().optional().default("global"),
+  GOOGLE_GENAI_MODEL: z.string().optional().default("gemini-2.5-flash-lite"),
   VERTEX_AI_PROJECT_ID: z.string().optional().default(""),
-  VERTEX_AI_LOCATION: z.string().optional().default("us-central1"),
-  VERTEX_AI_MODEL: z.string().optional().default("gemini-1.5-flash"),
-  GOOGLE_APPLICATION_CREDENTIALS: z.string().optional().default(""),
-  GOOGLE_SERVICE_ACCOUNT_JSON: z.string().optional().default(""),
+  VERTEX_AI_LOCATION: z.string().optional().default(""),
+  VERTEX_AI_MODEL: z.string().optional().default(""),
   APP_BASE_URL: z.string().url().default("http://localhost:3000"),
   API_BASE_URL: z.string().url().default("http://localhost:4000")
 });
@@ -41,3 +42,4 @@ if (!parsedEnv.success) {
 }
 
 export const env = parsedEnv.data;
+

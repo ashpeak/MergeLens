@@ -272,7 +272,7 @@ function SetupRequired({ apiUnavailable = false }: { apiUnavailable?: boolean })
             <SetupStep
               icon={<KeyRound size={20} />}
               title="Configure credentials"
-              detail="Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, VERTEX_AI_PROJECT_ID, and a Google service account credential in apps/api/.env."
+              detail="Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, GOOGLE_CLOUD_PROJECT, and authenticate locally with gcloud Application Default Credentials."
             />
             <SetupStep
               icon={<GitPullRequest size={20} />}

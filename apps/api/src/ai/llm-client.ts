@@ -1,7 +1,8 @@
+import { GoogleGenAI } from "@google/genai";
+
 import { env } from "../config/env.js";
 import { RiskLevel } from "../generated/prisma/enums.js";
 import { buildReportPrompt, type ReportGenerationInput } from "./prompt-builder.js";
-import { createGoogleAccessToken } from "./google-auth.js";
 import {
   createFallbackReport,
   validateReviewForgeReport,
@@ -25,6 +26,21 @@ export type AiReportGenerationResult = {
   report: ReviewForgeReport;
   isFallback: boolean;
   errorMessage?: string;
+};
+
+type GoogleGenAiClient = {
+  models: {
+    generateContent(input: {
+      model: string;
+      contents: string;
+      config?: {
+        temperature?: number;
+        responseMimeType?: string;
+      };
+    }): Promise<{
+      text?: string;
+    }>;
+  };
 };
 
 function toDatabaseRiskLevel(level: string): RiskLevel {
@@ -111,74 +127,53 @@ export class VertexAiLlmProvider implements LlmProvider {
       projectId?: string;
       location?: string;
       model?: string;
-      accessToken?: string;
-      fetchImpl?: typeof fetch;
+      client?: GoogleGenAiClient;
     } = {}
   ) {}
 
   async generateReport(input: ReportGenerationInput): Promise<unknown> {
-    const projectId = this.options.projectId ?? env.VERTEX_AI_PROJECT_ID;
-    const location = this.options.location ?? env.VERTEX_AI_LOCATION;
-    const model = this.options.model ?? env.VERTEX_AI_MODEL;
+    const projectId =
+      this.options.projectId ||
+      env.GOOGLE_CLOUD_PROJECT ||
+      env.VERTEX_AI_PROJECT_ID;
+    const location =
+      this.options.location ||
+      env.GOOGLE_CLOUD_LOCATION ||
+      env.VERTEX_AI_LOCATION ||
+      "global";
+    const model =
+      this.options.model ||
+      env.GOOGLE_GENAI_MODEL ||
+      env.VERTEX_AI_MODEL ||
+      "gemini-2.5-flash-lite";
 
     if (!projectId) {
-      throw new Error("VERTEX_AI_PROJECT_ID is required when LLM_PROVIDER=vertex.");
-    }
-
-    const accessToken =
-      this.options.accessToken ??
-      (await createGoogleAccessToken({
-        credentialsFile: env.GOOGLE_APPLICATION_CREDENTIALS,
-        credentialsJson: env.GOOGLE_SERVICE_ACCOUNT_JSON,
-        fetchImpl: this.options.fetchImpl
-      }));
-    const prompt = buildReportPrompt(input);
-    const response = await (this.options.fetchImpl ?? fetch)(
-      `https://${location}-aiplatform.googleapis.com/v1/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`
-                }
-              ]
-            }
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json"
-          }
-        })
-      }
-    );
-
-    if (!response.ok) {
       throw new Error(
-        `Vertex AI request failed: ${response.status} ${response.statusText} ${await response.text()}`
+        "GOOGLE_CLOUD_PROJECT is required when LLM_PROVIDER=vertex."
       );
     }
 
-    const body = (await response.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            text?: string;
-          }>;
-        };
-      }>;
-    };
-    const text = body.candidates?.[0]?.content?.parts?.[0]?.text;
+    const prompt = buildReportPrompt(input);
+    const client =
+      this.options.client ??
+      new GoogleGenAI({
+        vertexai: true,
+        project: projectId,
+        location,
+        apiVersion: "v1"
+      });
+    const response = await client.models.generateContent({
+      model,
+      contents: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`,
+      config: {
+        temperature: 0.2,
+        responseMimeType: "application/json"
+      }
+    });
+    const text = response.text;
 
     if (!text) {
-      throw new Error("Vertex AI response did not include report text.");
+      throw new Error("Google Gen AI response did not include report text.");
     }
 
     return extractJsonFromText(text);
@@ -231,3 +226,4 @@ export async function generateReviewForgeReport(
     };
   }
 }
+

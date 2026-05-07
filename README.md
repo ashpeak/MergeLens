@@ -373,11 +373,9 @@ LLM_PROVIDER=vertex
 GEMINI_API_KEY=
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
-VERTEX_AI_PROJECT_ID=
-VERTEX_AI_LOCATION=us-central1
-VERTEX_AI_MODEL=gemini-1.5-flash
-GOOGLE_APPLICATION_CREDENTIALS=
-GOOGLE_SERVICE_ACCOUNT_JSON=
+GOOGLE_CLOUD_PROJECT=project-demo-500016
+GOOGLE_CLOUD_LOCATION=global
+GOOGLE_GENAI_MODEL=gemini-2.5-flash-lite
 
 APP_BASE_URL=http://localhost:3000
 API_BASE_URL=http://localhost:4000
@@ -454,24 +452,32 @@ Set the same webhook secret in GitHub and `GITHUB_WEBHOOK_SECRET`.
 
 ---
 
-## Vertex AI setup
+## Vertex AI / Google Gen AI setup
 
-ReviewForge supports Vertex AI for real structured report generation.
+ReviewForge uses the current `@google/genai` SDK with Vertex AI enabled for real structured report generation. Local development uses Google Application Default Credentials from the `gcloud` CLI.
 
-1. Create or select a GCP project with Vertex AI enabled.
-2. Create a service account with permission to call Vertex AI prediction APIs.
-3. Create a JSON key for local development.
-4. Configure one of these credential options:
+1. Install and authenticate the `gcloud` CLI.
+2. Select the GCP project.
+3. Create local Application Default Credentials.
+4. Enable the Vertex AI API.
+
+```bash
+gcloud auth application-default login
+gcloud config set project project-demo-500016
+gcloud auth application-default set-quota-project project-demo-500016
+gcloud services enable aiplatform.googleapis.com
+```
+
+Configure the API environment:
 
 ```env
 LLM_PROVIDER=vertex
-VERTEX_AI_PROJECT_ID=<gcp-project-id>
-VERTEX_AI_LOCATION=us-central1
-VERTEX_AI_MODEL=gemini-1.5-flash
-GOOGLE_APPLICATION_CREDENTIALS=C:\absolute\path\to\service-account.json
+GOOGLE_CLOUD_PROJECT=project-demo-500016
+GOOGLE_CLOUD_LOCATION=global
+GOOGLE_GENAI_MODEL=gemini-2.5-flash-lite
 ```
 
-Alternatively, set `GOOGLE_SERVICE_ACCOUNT_JSON` to the full service account JSON string.
+Do not commit service account JSON keys. For local development, prefer `gcloud auth application-default login`.
 
 ---
 
@@ -672,3 +678,4 @@ After building ReviewForge, you should be able to confidently explain:
 ## License
 
 MIT License. Update this section if a different license is chosen.
+
