@@ -475,6 +475,8 @@ http://localhost:3000/login
 
 Click **Continue with GitHub**. A successful login creates a hashed session record in PostgreSQL and sets an HTTP-only `reviewforge_session` cookie on the API origin.
 
+For the MVP, personal GitHub App installations are linked to a user when the installation account login matches the GitHub OAuth login. Organization installation authorization requires a later membership/ownership check before showing org repositories.
+
 ---
 
 ## Vertex AI / Google Gen AI setup
@@ -519,7 +521,7 @@ The main dashboard at `/` shows only real database-backed data. If no GitHub rep
 
 ### Authentication status
 
-ReviewForge does not fake account creation or login. The current `/login` page is a setup page for GitHub OAuth credentials. Before exposing a hosted dashboard with real repository data, implement GitHub OAuth callback handling, secure session cookies, and user-scoped dashboard queries.
+ReviewForge does not fake account creation or login. The current `/login` page uses GitHub OAuth and stores HTTP-only session cookies. Real dashboard APIs require authentication and scope data to installations linked to the authenticated user. Demo routes remain public.
 
 ---
 

@@ -7,16 +7,26 @@ const apiBaseUrl =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://localhost:4000";
 
-async function fetchJson<T>(path: string): Promise<T> {
+export class ApiRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly statusText: string
+  ) {
+    super(`API request failed: ${status} ${statusText}`);
+  }
+}
+
+async function fetchJson<T>(path: string, cookieHeader?: string): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     cache: "no-store",
     headers: {
-      accept: "application/json"
+      accept: "application/json",
+      ...(cookieHeader ? { cookie: cookieHeader } : {})
     }
   });
 
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+    throw new ApiRequestError(response.status, response.statusText);
   }
 
   return (await response.json()) as T;
@@ -30,8 +40,8 @@ function hasDashboardData(home: DashboardHomeDto) {
   );
 }
 
-export async function getDashboardHome() {
-  return fetchJson<DashboardHomeDto>("/api/dashboard");
+export async function getDashboardHome(cookieHeader?: string) {
+  return fetchJson<DashboardHomeDto>("/api/dashboard", cookieHeader);
 }
 
 export async function getDemoDashboardHome() {
@@ -42,9 +52,10 @@ export function dashboardHasData(home: DashboardHomeDto) {
   return hasDashboardData(home);
 }
 
-export async function getAnalysisDetail(analysisId: string) {
+export async function getAnalysisDetail(analysisId: string, cookieHeader?: string) {
   return fetchJson<DashboardAnalysisDetailDto>(
-    `/api/dashboard/analyses/${analysisId}`
+    `/api/dashboard/analyses/${analysisId}`,
+    cookieHeader
   );
 }
 

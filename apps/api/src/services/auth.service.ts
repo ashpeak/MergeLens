@@ -9,6 +9,9 @@ const GITHUB_API_URL = "https://api.github.com";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 export type AuthPersistence = {
+  installation?: {
+    updateMany(args: unknown): Promise<{ count: number }>;
+  };
   user: {
     upsert(args: unknown): Promise<AuthUserRecord>;
   };
@@ -245,7 +248,8 @@ export async function upsertGitHubUser(input: {
   profile: GitHubUserProfile;
   db?: AuthPersistence;
 }) {
-  return authDb(input.db).user.upsert({
+  const db = authDb(input.db);
+  const user = await db.user.upsert({
     where: {
       githubUserId: BigInt(input.profile.id)
     },
@@ -263,6 +267,19 @@ export async function upsertGitHubUser(input: {
       avatarUrl: input.profile.avatarUrl
     }
   });
+
+  await db.installation?.updateMany({
+    where: {
+      accountLogin: input.profile.login,
+      accountType: "User",
+      userId: null
+    },
+    data: {
+      userId: user.id
+    }
+  });
+
+  return user;
 }
 
 export async function createSession(input: {

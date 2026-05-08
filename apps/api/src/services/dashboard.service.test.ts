@@ -117,7 +117,7 @@ function createDashboardDbMock() {
         }
       ]),
       findMany: vi.fn().mockResolvedValue([latestAnalysis]),
-      findUnique: vi.fn().mockResolvedValue(
+      findFirst: vi.fn().mockResolvedValue(
         createAnalysis({
           fileChanges: [
             {
@@ -241,5 +241,44 @@ describe("dashboard service", () => {
         }
       ]
     });
+  });
+
+  it("scopes dashboard queries to the authenticated user's installations", async () => {
+    const db = createDashboardDbMock();
+
+    await getDashboardHome(db, {
+      userId: "user-uuid"
+    });
+
+    expect(db.repository.count).toHaveBeenCalledWith({
+      where: {
+        installation: {
+          userId: "user-uuid"
+        }
+      }
+    });
+    expect(db.pullRequest.count).toHaveBeenCalledWith({
+      where: {
+        state: "open",
+        repository: {
+          installation: {
+            userId: "user-uuid"
+          }
+        }
+      }
+    });
+    expect(db.analysisRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          pullRequest: {
+            repository: {
+              installation: {
+                userId: "user-uuid"
+              }
+            }
+          }
+        }
+      })
+    );
   });
 });

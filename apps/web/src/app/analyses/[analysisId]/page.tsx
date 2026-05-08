@@ -1,9 +1,11 @@
 import Link from "next/link";
+import { headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, GitBranch, MessageSquare, ShieldAlert } from "lucide-react";
 
 import type { DashboardAnalysisDetailDto } from "@reviewforge/shared";
 
-import { getAnalysisDetail } from "../../../lib/api";
+import { ApiRequestError, getAnalysisDetail } from "../../../lib/api";
 import {
   formatDate,
   formatRiskLevel,
@@ -20,7 +22,25 @@ export default async function AnalysisDetailPage({
   params: Promise<{ analysisId: string }>;
 }) {
   const { analysisId } = await params;
-  const analysis = await getAnalysisDetail(analysisId);
+  const headerList = await headers();
+  let analysis: DashboardAnalysisDetailDto;
+
+  try {
+    analysis = await getAnalysisDetail(
+      analysisId,
+      headerList.get("cookie") ?? undefined
+    );
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.status === 401) {
+      redirect("/login");
+    }
+
+    if (error instanceof ApiRequestError && error.status === 404) {
+      notFound();
+    }
+
+    throw error;
+  }
 
   return <AnalysisDetailContent analysis={analysis} backHref="/" backLabel="Dashboard" />;
 }

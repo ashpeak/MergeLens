@@ -23,6 +23,58 @@ export type DashboardPersistence = Pick<
   "analysisRun" | "pullRequest" | "repository"
 >;
 
+export type DashboardScope = {
+  userId?: string;
+};
+
+function repositoryWhere(scope: DashboardScope = {}) {
+  return scope.userId
+    ? {
+        installation: {
+          userId: scope.userId
+        }
+      }
+    : undefined;
+}
+
+function pullRequestWhere(
+  scope: DashboardScope = {},
+  extra: Record<string, unknown> = {}
+) {
+  return {
+    ...extra,
+    ...(scope.userId
+      ? {
+          repository: {
+            installation: {
+              userId: scope.userId
+            }
+          }
+        }
+      : {})
+  };
+}
+
+function analysisRunWhere(
+  scope: DashboardScope = {},
+  extra: Record<string, unknown> = {}
+) {
+  return {
+    ...extra,
+    ...(scope.userId
+      ? {
+          pullRequest: {
+            repository: {
+              installation: {
+                userId: scope.userId
+              }
+            }
+          }
+        }
+      : {})
+  };
+}
+
 function toIso(value: Date | string | null | undefined) {
   if (!value) {
     return null;
@@ -136,7 +188,8 @@ function createEmptyRiskCounts(): Record<DashboardRiskLevel, number> {
 }
 
 export async function getDashboardOverview(
-  db: DashboardPersistence = prisma
+  db: DashboardPersistence = prisma,
+  scope: DashboardScope = {}
 ): Promise<DashboardOverviewDto> {
   const [
     repositoryCount,
@@ -146,32 +199,36 @@ export async function getDashboardOverview(
     failedAnalysisCount,
     riskGroups
   ] = await Promise.all([
-    db.repository.count(),
+    db.repository.count({
+      where: repositoryWhere(scope)
+    }),
     db.pullRequest.count({
-      where: {
+      where: pullRequestWhere(scope, {
         state: "open"
-      }
+      })
     }),
-    db.analysisRun.count(),
     db.analysisRun.count({
-      where: {
+      where: analysisRunWhere(scope)
+    }),
+    db.analysisRun.count({
+      where: analysisRunWhere(scope, {
         status: AnalysisStatus.COMPLETED
-      }
+      })
     }),
     db.analysisRun.count({
-      where: {
+      where: analysisRunWhere(scope, {
         status: {
           in: [AnalysisStatus.FAILED, AnalysisStatus.COMMENT_FAILED]
         }
-      }
+      })
     }),
     db.analysisRun.groupBy({
       by: ["riskLevel"],
-      where: {
+      where: analysisRunWhere(scope, {
         riskLevel: {
           not: null
         }
-      },
+      }),
       _count: {
         _all: true
       }
@@ -197,9 +254,11 @@ export async function getDashboardOverview(
 }
 
 export async function listDashboardRepositories(
-  db: DashboardPersistence = prisma
+  db: DashboardPersistence = prisma,
+  scope: DashboardScope = {}
 ): Promise<DashboardRepositoryDto[]> {
   const repositories = await db.repository.findMany({
+    where: repositoryWhere(scope),
     orderBy: {
       updatedAt: "desc"
     },
@@ -248,9 +307,11 @@ export async function listDashboardRepositories(
 }
 
 export async function listDashboardPullRequests(
-  db: DashboardPersistence = prisma
+  db: DashboardPersistence = prisma,
+  scope: DashboardScope = {}
 ): Promise<DashboardPullRequestDto[]> {
   const pullRequests = await db.pullRequest.findMany({
+    where: pullRequestWhere(scope),
     orderBy: {
       updatedAt: "desc"
     },
@@ -286,9 +347,11 @@ export async function listDashboardPullRequests(
 }
 
 export async function listDashboardAnalyses(
-  db: DashboardPersistence = prisma
+  db: DashboardPersistence = prisma,
+  scope: DashboardScope = {}
 ): Promise<DashboardAnalysisListItemDto[]> {
   const analyses = await db.analysisRun.findMany({
+    where: analysisRunWhere(scope),
     orderBy: {
       createdAt: "desc"
     },
@@ -367,10 +430,12 @@ function mapTestRecommendation(recommendation: {
 
 export async function getDashboardAnalysisDetail(
   analysisId: string,
-  db: DashboardPersistence = prisma
+  db: DashboardPersistence = prisma,
+  scope: DashboardScope = {}
 ): Promise<DashboardAnalysisDetailDto | null> {
-  const analysis = await db.analysisRun.findUnique({
+  const analysis = await db.analysisRun.findFirst({
     where: {
+      ...analysisRunWhere(scope),
       id: analysisId
     },
     include: {
@@ -417,13 +482,14 @@ export async function getDashboardAnalysisDetail(
 }
 
 export async function getDashboardHome(
-  db: DashboardPersistence = prisma
+  db: DashboardPersistence = prisma,
+  scope: DashboardScope = {}
 ): Promise<DashboardHomeDto> {
   const [overview, repositories, pullRequests, analyses] = await Promise.all([
-    getDashboardOverview(db),
-    listDashboardRepositories(db),
-    listDashboardPullRequests(db),
-    listDashboardAnalyses(db)
+    getDashboardOverview(db, scope),
+    listDashboardRepositories(db, scope),
+    listDashboardPullRequests(db, scope),
+    listDashboardAnalyses(db, scope)
   ]);
 
   return {

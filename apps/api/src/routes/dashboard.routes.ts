@@ -1,5 +1,7 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 
+import { getSessionUser } from "../auth/session.js";
+import type { AuthPersistence } from "../services/auth.service.js";
 import {
   getDashboardAnalysisDetail,
   getDashboardHome,
@@ -14,6 +16,7 @@ import {
 } from "../services/demo-dashboard.service.js";
 
 export type DashboardRouteOptions = {
+  authDb?: AuthPersistence;
   db?: DashboardPersistence;
 };
 
@@ -21,28 +24,90 @@ export async function registerDashboardRoutes(
   app: FastifyInstance,
   options: DashboardRouteOptions = {}
 ) {
-  app.get("/api/dashboard", async () => getDashboardHome(options.db));
+  async function requireDashboardUser(request: FastifyRequest) {
+    const user = await getSessionUser({
+      request,
+      db: options.authDb
+    });
 
-  app.get("/api/dashboard/repositories", async () =>
-    listDashboardRepositories(options.db)
-  );
+    return user;
+  }
 
-  app.get("/api/dashboard/pull-requests", async () =>
-    listDashboardPullRequests(options.db)
-  );
+  app.get("/api/dashboard", async (request, reply) => {
+    const user = await requireDashboardUser(request);
 
-  app.get("/api/dashboard/analyses", async () =>
-    listDashboardAnalyses(options.db)
-  );
+    if (!user) {
+      return reply.code(401).send({
+        error: "authentication_required"
+      });
+    }
+
+    return getDashboardHome(options.db, {
+      userId: user.id
+    });
+  });
+
+  app.get("/api/dashboard/repositories", async (request, reply) => {
+    const user = await requireDashboardUser(request);
+
+    if (!user) {
+      return reply.code(401).send({
+        error: "authentication_required"
+      });
+    }
+
+    return listDashboardRepositories(options.db, {
+      userId: user.id
+    });
+  });
+
+  app.get("/api/dashboard/pull-requests", async (request, reply) => {
+    const user = await requireDashboardUser(request);
+
+    if (!user) {
+      return reply.code(401).send({
+        error: "authentication_required"
+      });
+    }
+
+    return listDashboardPullRequests(options.db, {
+      userId: user.id
+    });
+  });
+
+  app.get("/api/dashboard/analyses", async (request, reply) => {
+    const user = await requireDashboardUser(request);
+
+    if (!user) {
+      return reply.code(401).send({
+        error: "authentication_required"
+      });
+    }
+
+    return listDashboardAnalyses(options.db, {
+      userId: user.id
+    });
+  });
 
   app.get<{
     Params: {
       analysisId: string;
     };
   }>("/api/dashboard/analyses/:analysisId", async (request, reply) => {
+    const user = await requireDashboardUser(request);
+
+    if (!user) {
+      return reply.code(401).send({
+        error: "authentication_required"
+      });
+    }
+
     const analysis = await getDashboardAnalysisDetail(
       request.params.analysisId,
-      options.db
+      options.db,
+      {
+        userId: user.id
+      }
     );
 
     if (!analysis) {

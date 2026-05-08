@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 
 import { env } from "../config/env.js";
 import { parseCookies, serializeCookie } from "../auth/cookies.js";
+import { getSessionToken, SESSION_COOKIE_NAME } from "../auth/session.js";
 import {
   buildGitHubOAuthAuthorizeUrl,
   createOAuthState,
@@ -15,7 +16,6 @@ import {
   type AuthPersistence
 } from "../services/auth.service.js";
 
-export const SESSION_COOKIE_NAME = "reviewforge_session";
 const OAUTH_STATE_COOKIE_NAME = "reviewforge_oauth_state";
 
 export type AuthRouteOptions = {
@@ -169,7 +169,7 @@ export async function registerAuthRoutes(
 
   app.get("/api/auth/me", async (request) => {
     const user = await findSessionUser({
-      token: getCookie(request, SESSION_COOKIE_NAME),
+      token: getSessionToken(request),
       db: options.db
     });
 
@@ -183,7 +183,7 @@ export async function registerAuthRoutes(
     const secure = shouldUseSecureCookies(request);
 
     await deleteSession({
-      token: getCookie(request, SESSION_COOKIE_NAME),
+      token: getSessionToken(request),
       db: options.db
     });
 
@@ -198,7 +198,7 @@ export async function registerAuthRoutes(
     const secure = shouldUseSecureCookies(request);
 
     await deleteSession({
-      token: getCookie(request, SESSION_COOKIE_NAME),
+      token: getSessionToken(request),
       db: options.db
     });
 

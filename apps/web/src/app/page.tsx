@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import {
   Activity,
@@ -13,7 +14,7 @@ import {
 
 import { REVIEWFORGE_APP_NAME } from "@reviewforge/shared";
 
-import { dashboardHasData, getDashboardHome } from "../lib/api";
+import { ApiRequestError, dashboardHasData, getDashboardHome } from "../lib/api";
 import {
   formatDate,
   formatRiskLevel,
@@ -26,10 +27,16 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   let home: Awaited<ReturnType<typeof getDashboardHome>>;
+  const headerList = await headers();
+  const cookieHeader = headerList.get("cookie") ?? undefined;
 
   try {
-    home = await getDashboardHome();
+    home = await getDashboardHome(cookieHeader);
   } catch (error) {
+    if (error instanceof ApiRequestError && error.status === 401) {
+      return <AuthRequired />;
+    }
+
     return <SetupRequired apiUnavailable />;
   }
 
@@ -38,6 +45,58 @@ export default async function DashboardPage() {
   }
 
   return <DashboardContent home={home} />;
+}
+
+function AuthRequired() {
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">Authentication required</p>
+          <h1>Sign in to view ReviewForge</h1>
+        </div>
+        <div className="topbar-actions">
+          <Link className="icon-button" href="/demo">
+            View demo
+          </Link>
+        </div>
+      </header>
+
+      <section className="setup-grid">
+        <div className="panel wide">
+          <div className="panel-header">
+            <div>
+              <h2>Dashboard data is user-scoped</h2>
+              <p>
+                Real repositories, pull requests, and analysis reports are only
+                returned for the authenticated GitHub user and their linked
+                installations.
+              </p>
+            </div>
+          </div>
+          <div className="setup-copy">
+            <Link className="primary-link" href="/login">
+              Continue with GitHub
+            </Link>
+          </div>
+        </div>
+
+        <aside className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>Demo remains public</h2>
+              <p>Use demo mode without signing in.</p>
+            </div>
+          </div>
+          <div className="setup-copy">
+            <Link className="primary-link secondary" href="/demo">
+              Open demo
+            </Link>
+          </div>
+        </aside>
+      </section>
+    </main>
+  );
 }
 
 export function DashboardContent({
@@ -291,12 +350,11 @@ function SetupRequired({ apiUnavailable = false }: { apiUnavailable?: boolean })
           </div>
           <div className="setup-copy">
             <p>
-              GitHub OAuth login is not enabled until GITHUB_CLIENT_ID and
-              GITHUB_CLIENT_SECRET are configured. The dashboard does not create
-              pretend accounts.
+              GitHub OAuth is enabled through the API session flow. Sign in to
+              view repositories linked to your GitHub App installation.
             </p>
             <Link className="primary-link" href="/login">
-              Open login setup
+              Continue with GitHub
             </Link>
           </div>
         </aside>
