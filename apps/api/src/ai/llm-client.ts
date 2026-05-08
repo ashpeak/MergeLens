@@ -36,6 +36,7 @@ type GoogleGenAiClient = {
       config?: {
         temperature?: number;
         responseMimeType?: string;
+        responseJsonSchema?: unknown;
       };
     }): Promise<{
       text?: string;
@@ -119,6 +120,81 @@ function extractJsonFromText(text: string) {
   return JSON.parse(jsonText);
 }
 
+const reviewForgeReportJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "summary",
+    "riskLevel",
+    "mainRisks",
+    "affectedModules",
+    "suggestedTests",
+    "reviewerChecklist",
+    "possibleBreakingChanges",
+    "suggestedImprovements",
+    "finalRecommendation"
+  ],
+  properties: {
+    summary: {
+      type: "string"
+    },
+    riskLevel: {
+      type: "string",
+      enum: ["Low", "Medium", "High", "Critical"]
+    },
+    mainRisks: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    affectedModules: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    suggestedTests: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    reviewerChecklist: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    possibleBreakingChanges: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    suggestedImprovements: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    finalRecommendation: {
+      type: "string"
+    }
+  },
+  propertyOrdering: [
+    "summary",
+    "riskLevel",
+    "mainRisks",
+    "affectedModules",
+    "suggestedTests",
+    "reviewerChecklist",
+    "possibleBreakingChanges",
+    "suggestedImprovements",
+    "finalRecommendation"
+  ]
+} as const;
+
 export class VertexAiLlmProvider implements LlmProvider {
   readonly name = "vertex" as const;
 
@@ -167,7 +243,8 @@ export class VertexAiLlmProvider implements LlmProvider {
       contents: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`,
       config: {
         temperature: 0.2,
-        responseMimeType: "application/json"
+        responseMimeType: "application/json",
+        responseJsonSchema: reviewForgeReportJsonSchema
       }
     });
     const text = response.text;

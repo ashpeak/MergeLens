@@ -135,6 +135,26 @@ describe("auth routes", () => {
     await app.close();
   });
 
+  it("redirects GitHub App installation callbacks without accepting missing OAuth state", async () => {
+    const app = await buildApp({
+      auth: {
+        sessionSecret: "test-session-secret"
+      }
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/auth/github/callback?code=code&installation_id=123&setup_action=install"
+    });
+
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe(
+      "http://localhost:3000/login?installed=1&installation_id=123"
+    );
+
+    await app.close();
+  });
+
   it("returns the current authenticated user", async () => {
     const expiresAt = new Date(Date.now() + 60_000);
     const db = {

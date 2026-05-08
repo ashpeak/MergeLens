@@ -426,6 +426,8 @@ SESSION_SECRET=<64-byte random hex string>
 
 Install the GitHub App on the repositories you want ReviewForge to analyze.
 
+If GitHub redirects to `/api/auth/github/callback?installation_id=...&setup_action=install` after installation, that only means the app installation flow completed. It is not a trusted OAuth login because it was not started from ReviewForge's signed state flow. ReviewForge redirects that case back to `/login?installed=1`; click **Continue with GitHub** there to create your local session.
+
 ### Required permissions
 
 Repository permissions:

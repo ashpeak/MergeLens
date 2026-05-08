@@ -97,6 +97,8 @@ export async function registerAuthRoutes(
       state?: string;
       error?: string;
       error_description?: string;
+      installation_id?: string;
+      setup_action?: string;
     };
   }>("/api/auth/github/callback", async (request, reply) => {
     const secure = shouldUseSecureCookies(request);
@@ -123,9 +125,20 @@ export async function registerAuthRoutes(
 
     if (!isValidState) {
       reply.header("set-cookie", clearCookie(OAUTH_STATE_COOKIE_NAME, secure));
-      return reply.code(401).send({
-        error: "invalid_oauth_state"
-      });
+
+      if (request.query.installation_id || request.query.setup_action) {
+        const params = new URLSearchParams({
+          installed: "1"
+        });
+
+        if (request.query.installation_id) {
+          params.set("installation_id", request.query.installation_id);
+        }
+
+        return reply.redirect(`${env.APP_BASE_URL}/login?${params.toString()}`);
+      }
+
+      return reply.redirect(`${env.APP_BASE_URL}/login?error=invalid_oauth_state`);
     }
 
     try {

@@ -124,6 +124,13 @@ describe("LLM client abstraction", () => {
         model: "gemini-2.5-flash-lite",
         config: expect.objectContaining({
           responseMimeType: "application/json",
+          responseJsonSchema: expect.objectContaining({
+            required: expect.arrayContaining([
+              "summary",
+              "riskLevel",
+              "finalRecommendation"
+            ])
+          }),
           temperature: 0.2
         })
       })

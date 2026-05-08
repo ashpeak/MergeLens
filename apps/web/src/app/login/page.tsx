@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams
 }: {
-  searchParams?: Promise<{ error?: string }>;
+  searchParams?: Promise<{ error?: string; installed?: string }>;
 }) {
   const headerList = await headers();
   const auth = await getCurrentUser(headerList.get("cookie") ?? undefined);
@@ -41,6 +41,12 @@ export default async function LoginPage({
           </div>
           {params.error ? (
             <p className="error-banner">GitHub login failed: {params.error}</p>
+          ) : null}
+          {params.installed ? (
+            <p className="success-banner">
+              GitHub App installation completed. Continue with GitHub to create
+              your ReviewForge session.
+            </p>
           ) : null}
           <div className="setup-steps">
             {auth?.authenticated ? (
