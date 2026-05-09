@@ -221,7 +221,7 @@ export class VertexAiLlmProvider implements LlmProvider {
       this.options.model ||
       env.GOOGLE_GENAI_MODEL ||
       env.VERTEX_AI_MODEL ||
-      "gemini-2.5-flash-lite";
+      "gemini-2.5-pro";
 
     if (!projectId) {
       throw new Error(

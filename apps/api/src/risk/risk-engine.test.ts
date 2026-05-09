@@ -68,8 +68,8 @@ describe("risk engine", () => {
       )
     ]);
 
-    expect(result.score).toBe(100);
-    expect(result.rawScore).toBe(105);
+    expect(result.score).toBe(82);
+    expect(result.rawScore).toBe(82);
     expect(result.level).toBe(RiskLevel.CRITICAL);
     expect(result.findings.map((finding) => finding.code)).toEqual([
       "LINE_CHANGES_OVER_500",
@@ -81,8 +81,8 @@ describe("risk engine", () => {
     expect(result.findings).toContainEqual(
       expect.objectContaining({
         code: "SECURITY_CHANGED",
-        severity: RiskFindingSeverity.CRITICAL,
-        points: 25
+        severity: RiskFindingSeverity.HIGH,
+        points: 20
       })
     );
   });
@@ -159,6 +159,39 @@ describe("risk engine", () => {
     expect(result.score).toBe(0);
   });
 
+  it("does not create a missing-tests finding for tiny low-risk production changes", () => {
+    const result = scoreRisk([
+      change({
+        path: "src/components/button.ts",
+        totalChanges: 4
+      })
+    ]);
+
+    expect(result.findings).toEqual([]);
+    expect(result.score).toBe(0);
+    expect(result.level).toBe(RiskLevel.LOW);
+  });
+
+  it("adds a moderate missing-tests finding for behavior-sensitive production changes", () => {
+    const result = scoreRisk([
+      taggedChange("server/routes.ts", ["api-route"], 30)
+    ]);
+
+    expect(result.findings.map((finding) => finding.code)).toEqual([
+      "API_ROUTE_CHANGED",
+      "NO_TESTS_CHANGED"
+    ]);
+    expect(result.score).toBe(22);
+    expect(result.level).toBe(RiskLevel.LOW);
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        code: "NO_TESTS_CHANGED",
+        severity: RiskFindingSeverity.MEDIUM,
+        points: 10
+      })
+    );
+  });
+
   it("adds changed-file-count risk when a PR touches more than 20 files", () => {
     const changes = Array.from({ length: 21 }, (_, index) =>
       change({
@@ -170,10 +203,61 @@ describe("risk engine", () => {
     const result = scoreRisk(changes);
 
     expect(result.findings.map((finding) => finding.code)).toEqual([
-      "CHANGED_FILES_OVER_20",
+      "CHANGED_FILES_OVER_20"
+    ]);
+    expect(result.score).toBe(15);
+    expect(result.level).toBe(RiskLevel.LOW);
+  });
+
+  it("scores concrete security and API contract bugs higher than generic test absence", () => {
+    const result = scoreRisk([
+      change({
+        path: "client/src/pages/Chat.tsx",
+        additions: 8,
+        deletions: 10,
+        totalChanges: 18,
+        patch: `@@ -70,14 +70,12 @@ export default function Chat() {
+-    setMessages([{ id: 1, role: "bot" as const }]);
++    setMessages(null as any);
++    console.log("New chat initiated successfully. Current messages: ", messages);`
+      }),
+      change({
+        path: "server/routes.ts",
+        additions: 27,
+        deletions: 3,
+        totalChanges: 30,
+        riskTags: ["api-route", "database", "security"],
+        patch: `@@ -4,18 +4,42 @@ import { storage } from "./storage";
++  app.get("/api/admin/config", (req, res) => {
++    res.json({
++      environment: process.env,
++      databaseUrl: "postgresql://postgres:db_master_password_993@db.galgobot.local:5432/main_db"
++    });
++  });
++  app.get("/api/search", async (req, res) => {
++    const { q } = req.query;
++    const query = \`SELECT * FROM users WHERE username = '\${q}'\`;
++    res.json({ success: true, sqlQuery: query });
++  });
+-      return res.json(response);
++      return res.json({
++        answerText: response.answer,
++        sourceLinks: response.citations,
++        confidenceScore: response.confidence
++      });`
+      })
+    ]);
+
+    expect(result.findings.map((finding) => finding.code)).toEqual([
+      "API_ROUTE_CHANGED",
+      "SECURITY_CHANGED",
+      "SECRET_EXPOSURE_RISK",
+      "SQL_INJECTION_RISK",
+      "API_RESPONSE_CONTRACT_CHANGED",
       "NO_TESTS_CHANGED"
     ]);
-    expect(result.score).toBe(35);
-    expect(result.level).toBe(RiskLevel.MEDIUM);
+    expect(result.score).toBe(100);
+    expect(result.rawScore).toBe(130);
+    expect(result.level).toBe(RiskLevel.CRITICAL);
   });
 });

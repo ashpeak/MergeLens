@@ -67,3 +67,43 @@ export const githubPullRequestWebhookPayloadSchema = z.object({
 export type GitHubPullRequestWebhookPayload = z.infer<
   typeof githubPullRequestWebhookPayloadSchema
 >;
+
+export const githubIssueCommentWebhookPayloadSchema = z.object({
+  action: z.string(),
+  installation: z.object({
+    id: z.number(),
+    account: z
+      .object({
+        login: z.string().optional(),
+        type: z.string().optional()
+      })
+      .optional()
+  }),
+  repository: z.object({
+    id: z.number(),
+    name: z.string(),
+    full_name: z.string(),
+    default_branch: z.string().nullable().optional(),
+    owner: z.object({
+      login: z.string()
+    })
+  }),
+  issue: z.object({
+    number: z.number(),
+    pull_request: z.object({}).passthrough().optional()
+  }),
+  comment: z.object({
+    id: z.number(),
+    body: z.string().nullable().optional(),
+    user: z
+      .object({
+        login: z.string().optional(),
+        type: z.string().optional()
+      })
+      .optional()
+  })
+});
+
+export type GitHubIssueCommentWebhookPayload = z.infer<
+  typeof githubIssueCommentWebhookPayloadSchema
+>;

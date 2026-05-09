@@ -131,7 +131,8 @@ The report includes:
 
 After analysis, ReviewForge posts the generated report as a GitHub PR comment.
 
-The bot should update an existing ReviewForge comment instead of creating duplicates.
+Each analysis run creates a fresh ReviewForge comment so reruns and new commits
+are visible in the PR timeline.
 
 ### Dashboard
 
@@ -376,7 +377,7 @@ OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 GOOGLE_CLOUD_PROJECT=project-demo-500016
 GOOGLE_CLOUD_LOCATION=global
-GOOGLE_GENAI_MODEL=gemini-2.5-flash-lite
+GOOGLE_GENAI_MODEL=gemini-2.5-pro
 
 APP_BASE_URL=http://localhost:3000
 API_BASE_URL=http://localhost:4000
@@ -445,9 +446,19 @@ Repository permissions:
 Subscribe to:
 
 - Pull request
-- Issue comment later, if slash commands are added
+- Issue comments
 
 Supported pull request actions are `opened`, `synchronize`, `reopened`, and `ready_for_review`.
+
+Supported PR comment commands are:
+
+- `/reviewforge review`
+- `/reviewforge recheck`
+- `/reviewforge rerun`
+- `@reviewforge[bot] please review`
+
+Comment commands force a reanalysis for the current tracked PR head SHA and post
+a new ReviewForge report comment instead of editing the previous report.
 
 ### Local webhook testing
 
@@ -503,7 +514,7 @@ Configure the API environment:
 LLM_PROVIDER=vertex
 GOOGLE_CLOUD_PROJECT=project-demo-500016
 GOOGLE_CLOUD_LOCATION=global
-GOOGLE_GENAI_MODEL=gemini-2.5-flash-lite
+GOOGLE_GENAI_MODEL=gemini-2.5-pro
 ```
 
 Do not commit service account JSON keys. For local development, prefer `gcloud auth application-default login`.

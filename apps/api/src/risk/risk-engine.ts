@@ -12,6 +12,9 @@ export type RiskFindingCode =
   | "DEPENDENCY_CHANGED"
   | "API_ROUTE_CHANGED"
   | "SECURITY_CHANGED"
+  | "SECRET_EXPOSURE_RISK"
+  | "SQL_INJECTION_RISK"
+  | "API_RESPONSE_CONTRACT_CHANGED"
   | "NO_TESTS_CHANGED"
   | "CORE_SERVICE_CHANGED";
 
@@ -125,6 +128,81 @@ function createTaggedFileFinding(input: {
   });
 }
 
+function getAddedPatchText(change: ParsedFileChange) {
+  return (
+    change.patch
+      ?.split(/\r?\n/)
+      .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+      .join("\n") ?? ""
+  );
+}
+
+function getChangedPatchText(change: ParsedFileChange) {
+  return change.patch ?? "";
+}
+
+function hasAnyHighImpactTag(change: ParsedFileChange) {
+  return change.riskTags.some((tag) =>
+    ["auth", "payment", "api-route", "migration", "security", "core-service"].includes(
+      tag
+    )
+  );
+}
+
+function findSecretExposurePaths(fileChanges: ParsedFileChange[]) {
+  return pathsFor(fileChanges, (change) => {
+    const addedPatch = getAddedPatchText(change);
+    const exposesEnvironment = /\b(process\.env|import\.meta\.env)\b/.test(
+      addedPatch
+    );
+    const hardcodedCredential =
+      /\b(password|passwd|pwd|secret|token|private[_-]?key|api[_-]?key)\b\s*[:=]/i.test(
+        addedPatch
+      ) ||
+      /\b(postgresql|mysql|mongodb|redis):\/\/[^@\s]+:[^@\s]+@/i.test(
+        addedPatch
+      );
+    const responseExposure =
+      /\b(res|reply|response)\.(json|send)\s*\(/i.test(addedPatch) &&
+      exposesEnvironment;
+
+    return responseExposure || hardcodedCredential;
+  });
+}
+
+function findSqlInjectionPaths(fileChanges: ParsedFileChange[]) {
+  return pathsFor(fileChanges, (change) => {
+    const addedPatch = getAddedPatchText(change);
+    const sqlStatement =
+      /\b(select|insert|update|delete)\b[\s\S]*\b(from|into|set|where)\b/i.test(
+        addedPatch
+      );
+    const interpolatedInput =
+      /\$\{[^}]+\}/.test(addedPatch) ||
+      /['"`]\s*\+\s*(req|request|query|params|body|q)\b/i.test(addedPatch);
+    const explicitSqlInjection = /sql injection/i.test(addedPatch);
+
+    return sqlStatement && (interpolatedInput || explicitSqlInjection);
+  });
+}
+
+function findApiResponseContractChangePaths(fileChanges: ParsedFileChange[]) {
+  return pathsFor(fileChanges, (change) => {
+    if (!hasTag(change, "api-route")) {
+      return false;
+    }
+
+    const patch = getChangedPatchText(change);
+    const removedJsonResponse =
+      /^-\s*return\s+.*\.(json|send)\s*\(/im.test(patch);
+    const addedJsonObjectResponse =
+      /^\+\s*return\s+.*\.(json|send)\s*\(\s*\{/im.test(patch);
+    const explicitBreakingChange = /breaking change/i.test(patch);
+
+    return explicitBreakingChange || (removedJsonResponse && addedJsonObjectResponse);
+  });
+}
+
 export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
   const metrics = buildMetrics(fileChanges);
   const findings: RiskFinding[] = [];
@@ -217,16 +295,16 @@ export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
       fileChanges,
       tag: "api-route",
       code: "API_ROUTE_CHANGED",
-      severity: RiskFindingSeverity.HIGH,
-      points: 20,
+      severity: RiskFindingSeverity.MEDIUM,
+      points: 12,
       message: "Public API route files were changed."
     }),
     createTaggedFileFinding({
       fileChanges,
       tag: "security",
       code: "SECURITY_CHANGED",
-      severity: RiskFindingSeverity.CRITICAL,
-      points: 25,
+      severity: RiskFindingSeverity.HIGH,
+      points: 20,
       message: "Security-sensitive code was changed."
     }),
     createTaggedFileFinding({
@@ -245,24 +323,91 @@ export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
     )
   );
 
+  const secretExposurePaths = findSecretExposurePaths(fileChanges);
+
+  if (secretExposurePaths.length > 0) {
+    findings.push(
+      createFinding({
+        code: "SECRET_EXPOSURE_RISK",
+        severity: RiskFindingSeverity.CRITICAL,
+        points: 35,
+        message:
+          "Changed code appears to expose environment values or hardcoded credentials.",
+        metadata: {
+          fileCount: secretExposurePaths.length,
+          paths: secretExposurePaths.slice(0, maxMetadataPaths)
+        }
+      })
+    );
+  }
+
+  const sqlInjectionPaths = findSqlInjectionPaths(fileChanges);
+
+  if (sqlInjectionPaths.length > 0) {
+    findings.push(
+      createFinding({
+        code: "SQL_INJECTION_RISK",
+        severity: RiskFindingSeverity.CRITICAL,
+        points: 35,
+        message:
+          "Changed code appears to build SQL with interpolated user input.",
+        metadata: {
+          fileCount: sqlInjectionPaths.length,
+          paths: sqlInjectionPaths.slice(0, maxMetadataPaths)
+        }
+      })
+    );
+  }
+
+  const apiResponseContractChangePaths =
+    findApiResponseContractChangePaths(fileChanges);
+
+  if (apiResponseContractChangePaths.length > 0) {
+    findings.push(
+      createFinding({
+        code: "API_RESPONSE_CONTRACT_CHANGED",
+        severity: RiskFindingSeverity.HIGH,
+        points: 18,
+        message:
+          "API response shape appears to have changed and may break clients.",
+        metadata: {
+          fileCount: apiResponseContractChangePaths.length,
+          paths: apiResponseContractChangePaths.slice(0, maxMetadataPaths)
+        }
+      })
+    );
+  }
+
   if (metrics.productionFileCount > 0 && metrics.testFileCount === 0) {
     const productionPaths = pathsFor(
       fileChanges,
       (change) => !change.isTestFile
     );
-
-    findings.push(
-      createFinding({
-        code: "NO_TESTS_CHANGED",
-        severity: RiskFindingSeverity.HIGH,
-        points: 20,
-        message: "No test files were updated for production changes.",
-        metadata: {
-          productionFileCount: metrics.productionFileCount,
-          paths: productionPaths.slice(0, maxMetadataPaths)
-        }
-      })
+    const behaviorSensitiveProductionPaths = pathsFor(
+      fileChanges,
+      (change) =>
+        !change.isTestFile &&
+        !change.isDependencyFile &&
+        !change.isConfigFile &&
+        (change.totalChanges >= 25 || hasAnyHighImpactTag(change))
     );
+
+    if (behaviorSensitiveProductionPaths.length > 0) {
+      findings.push(
+        createFinding({
+          code: "NO_TESTS_CHANGED",
+          severity: RiskFindingSeverity.MEDIUM,
+          points: 10,
+          message:
+            "No test files were updated for behavior-sensitive production changes.",
+          metadata: {
+            productionFileCount: metrics.productionFileCount,
+            paths: behaviorSensitiveProductionPaths.slice(0, maxMetadataPaths),
+            reviewedProductionPaths: productionPaths.slice(0, maxMetadataPaths)
+          }
+        })
+      );
+    }
   }
 
   const rawScore = findings.reduce(

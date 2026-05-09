@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 
 import { env } from "../config/env.js";
 import {
-  processGitHubPullRequestWebhook,
+  processGitHubWebhook,
   type GitHubWebhookServiceDependencies
 } from "../services/github-webhook.service.js";
 import { verifyGitHubWebhookSignature } from "../github/webhook-verifier.js";
@@ -67,7 +67,7 @@ export async function registerGithubWebhookRoutes(
         });
       }
 
-      const result = await processGitHubPullRequestWebhook({
+      const result = await processGitHubWebhook({
         deliveryId,
         eventName,
         payload: request.body,

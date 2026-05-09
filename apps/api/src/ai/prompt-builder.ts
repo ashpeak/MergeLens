@@ -186,7 +186,13 @@ export function buildReportGenerationInput({
 export function buildReportPrompt(input: ReportGenerationInput) {
   return {
     system:
-      "You are ReviewForge. Generate a concise, structured pull request risk report using only the provided deterministic analysis context. Do not invent files, tests, or risk signals.",
+      [
+        "You are ReviewForge. Generate a concise, structured pull request risk report using only the provided deterministic analysis context.",
+        "Treat the deterministic risk score, risk level, and findings as the source of truth; do not inflate risk beyond the provided evidence.",
+        "Do not invent files, tests, or risk signals.",
+        "If suggestedTests is empty, say to run the repository's normal existing test suite instead of inventing new test filenames.",
+        "Prioritize concrete code risks over generic advice about adding tests."
+      ].join(" "),
     user: JSON.stringify(input, null, 2)
   };
 }

@@ -44,8 +44,15 @@ export type PostOrUpdateReviewForgeCommentInput =
     client: GitHubIssueCommentClient;
   };
 
+export type PostReviewForgeCommentInput = PostOrUpdateReviewForgeCommentInput;
+
 export type PostOrUpdateReviewForgeCommentResult = {
   action: "created" | "updated";
+  commentId: string;
+};
+
+export type PostReviewForgeCommentResult = {
+  action: "created";
   commentId: string;
 };
 
@@ -155,6 +162,25 @@ export async function postOrUpdateReviewForgeComment({
     repo,
     issueNumber: commentInput.pullRequestNumber,
     body
+  });
+
+  return {
+    action: "created",
+    commentId: String(createdComment.id)
+  };
+}
+
+export async function postReviewForgeComment({
+  owner,
+  repo,
+  client,
+  ...commentInput
+}: PostReviewForgeCommentInput): Promise<PostReviewForgeCommentResult> {
+  const createdComment = await client.createIssueComment({
+    owner,
+    repo,
+    issueNumber: commentInput.pullRequestNumber,
+    body: renderReviewForgePrComment(commentInput)
   });
 
   return {

@@ -40,11 +40,17 @@ let redisConnectionOptions: RedisConnectionOptions | undefined;
 let analysisQueue: PrAnalysisQueue | undefined;
 
 export function createPrAnalysisJobId(payload: PrAnalysisJobPayload) {
-  return [
+  const baseJobId = [
     payload.repositoryId,
     payload.pullRequestNumber,
     payload.headSha
-  ].join(":");
+  ].join("|");
+
+  if (!payload.force) {
+    return baseJobId;
+  }
+
+  return [baseJobId, "force", payload.deliveryId].join("|");
 }
 
 export function createRedisConnectionOptions(

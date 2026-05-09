@@ -101,7 +101,7 @@ describe("LLM client abstraction", () => {
     const provider = new VertexAiLlmProvider({
       projectId: "reviewforge-project",
       location: "global",
-      model: "gemini-2.5-flash-lite",
+      model: "gemini-2.5-pro",
       client: {
         models: {
           generateContent
@@ -121,7 +121,7 @@ describe("LLM client abstraction", () => {
     });
     expect(generateContent).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: "gemini-2.5-flash-lite",
+        model: "gemini-2.5-pro",
         config: expect.objectContaining({
           responseMimeType: "application/json",
           responseJsonSchema: expect.objectContaining({

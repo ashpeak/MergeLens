@@ -6,6 +6,7 @@ import {
   GitHubRestIssueCommentClient,
   createReviewForgeCommentMarker,
   findExistingReviewForgeComment,
+  postReviewForgeComment,
   postOrUpdateReviewForgeComment,
   renderReviewForgePrComment,
   type GitHubIssueCommentClient
@@ -141,6 +142,42 @@ describe("PR comment service", () => {
         body: expect.stringContaining(
           "<!-- reviewforge:report repositoryId=repository-uuid pr=42 -->"
         )
+      })
+    );
+  });
+
+  it("creates a fresh ReviewForge PR comment without editing older reports", async () => {
+    const client = createClientMock([
+      {
+        id: 123,
+        body: "<!-- reviewforge:report repositoryId=repository-uuid pr=42 -->\nold report"
+      }
+    ]);
+
+    const result = await postReviewForgeComment({
+      owner: "acme",
+      repo: "checkout-service",
+      client,
+      repositoryId: "repository-uuid",
+      pullRequestNumber: 42,
+      headSha: "abcdef1234567890",
+      riskScore: 72,
+      riskLevel: RiskLevel.HIGH,
+      report
+    });
+
+    expect(result).toEqual({
+      action: "created",
+      commentId: "456"
+    });
+    expect(client.listIssueComments).not.toHaveBeenCalled();
+    expect(client.updateIssueComment).not.toHaveBeenCalled();
+    expect(client.createIssueComment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: "acme",
+        repo: "checkout-service",
+        issueNumber: 42,
+        body: expect.stringContaining("ReviewForge PR Analysis")
       })
     );
   });

@@ -47,6 +47,42 @@ function createPullRequestPayload() {
   };
 }
 
+function createIssueCommentPayload() {
+  return {
+    action: "created",
+    installation: {
+      id: 123456,
+      account: {
+        login: "acme",
+        type: "Organization"
+      }
+    },
+    repository: {
+      id: 987654,
+      name: "checkout-service",
+      full_name: "acme/checkout-service",
+      default_branch: "main",
+      owner: {
+        login: "acme"
+      }
+    },
+    issue: {
+      number: 42,
+      pull_request: {
+        url: "https://api.github.com/repos/acme/checkout-service/pulls/42"
+      }
+    },
+    comment: {
+      id: 555,
+      body: "/reviewforge recheck",
+      user: {
+        login: "developer",
+        type: "User"
+      }
+    }
+  };
+}
+
 function createDbMock() {
   const tx = {
     installation: {
@@ -61,6 +97,12 @@ function createDbMock() {
     },
     pullRequest: {
       upsert: vi.fn().mockResolvedValue({
+        id: "pull-request-uuid",
+        number: 42,
+        headSha: "head-sha",
+        baseSha: "base-sha"
+      }),
+      findUnique: vi.fn().mockResolvedValue({
         id: "pull-request-uuid",
         number: 42,
         headSha: "head-sha",
@@ -85,7 +127,7 @@ describe("GitHub webhook route", () => {
     const payload = createPullRequestPayload();
     const rawBody = JSON.stringify(payload);
     const queue = {
-      add: vi.fn().mockResolvedValue({ id: "repository-uuid:42:head-sha" })
+      add: vi.fn().mockResolvedValue({ id: "repository-uuid|42|head-sha" })
     };
     const app = await buildApp({
       githubWebhook: {
@@ -148,6 +190,59 @@ describe("GitHub webhook route", () => {
 
     expect(response.statusCode).toBe(401);
     expect(queue.add).not.toHaveBeenCalled();
+
+    await app.close();
+  });
+
+  it("verifies GitHub signatures and enqueues supported PR comment commands", async () => {
+    const payload = createIssueCommentPayload();
+    const rawBody = JSON.stringify(payload);
+    const queue = {
+      add: vi
+        .fn()
+        .mockResolvedValue({ id: "repository-uuid|42|head-sha|force|delivery-2" })
+    };
+    const app = await buildApp({
+      githubWebhook: {
+        webhookSecret: "test-webhook-secret",
+        db: createDbMock() as never,
+        queue
+      }
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/github/webhooks",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "issue_comment",
+        "x-github-delivery": "delivery-2",
+        "x-hub-signature-256": createGitHubWebhookSignature(
+          rawBody,
+          "test-webhook-secret"
+        )
+      },
+      payload: rawBody
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({
+      status: "enqueued",
+      deliveryId: "delivery-2",
+      repositoryId: "repository-uuid",
+      pullRequestId: "pull-request-uuid"
+    });
+    expect(queue.add).toHaveBeenCalledWith(
+      "analyze-pr",
+      expect.objectContaining({
+        force: true,
+        requestedBy: "developer",
+        requestedByCommentId: "555"
+      }),
+      expect.objectContaining({
+        jobId: "repository-uuid|42|head-sha|force|delivery-2"
+      })
+    );
 
     await app.close();
   });

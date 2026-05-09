@@ -259,24 +259,24 @@ describe("analysis service", () => {
         expect.objectContaining({
           analysisRunId: "analysis-run-uuid",
           code: "API_ROUTE_CHANGED",
-          severity: "HIGH"
+          severity: "MEDIUM"
         }),
         expect.objectContaining({
           analysisRunId: "analysis-run-uuid",
           code: "NO_TESTS_CHANGED",
-          severity: "HIGH"
+          severity: "MEDIUM"
         })
       ]
     });
     expect(db.analysisRun.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          riskScore: 85,
-          riskLevel: RiskLevel.CRITICAL,
+          riskScore: 67,
+          riskLevel: RiskLevel.HIGH,
           reportJson: expect.objectContaining({
             risk: expect.objectContaining({
-              score: 85,
-              level: RiskLevel.CRITICAL
+              score: 67,
+              level: RiskLevel.HIGH
             }),
             report: expect.objectContaining({
               summary: "Payment and migration risk detected.",
@@ -299,8 +299,8 @@ describe("analysis service", () => {
           title: "Update checkout validation"
         }),
         risk: expect.objectContaining({
-          score: 85,
-          level: "Critical"
+          score: 67,
+          level: "High"
         })
       })
     );
@@ -363,8 +363,8 @@ describe("analysis service", () => {
         repositoryId: "repository-uuid",
         pullRequestNumber: 42,
         headSha: "head-sha",
-        riskScore: 65,
-        riskLevel: RiskLevel.HIGH,
+        riskScore: 47,
+        riskLevel: RiskLevel.MEDIUM,
         report: expect.objectContaining({
           summary: "Payment route risk detected."
         })
@@ -463,6 +463,54 @@ describe("analysis service", () => {
     });
     expect(executor).not.toHaveBeenCalled();
     expect(db.analysisRun.upsert).not.toHaveBeenCalled();
+  });
+
+  it("reruns completed analysis for the same PR head SHA when forced", async () => {
+    const completedAnalysisRun = createAnalysisRun({
+      status: AnalysisStatus.COMPLETED,
+      completedAt: new Date()
+    });
+    const { db } = createDbMock({
+      existingAnalysisRun: completedAnalysisRun
+    });
+    const executor = vi.fn().mockResolvedValue({
+      status: "completed",
+      riskScore: 42,
+      riskLevel: RiskLevel.MEDIUM,
+      reportJson: {
+        summary: "Forced rerun completed."
+      },
+      githubCommentId: "rerun-comment-id"
+    });
+
+    const result = await processPrAnalysisJob({
+      payload: {
+        ...payload,
+        force: true,
+        requestedBy: "developer",
+        requestedByCommentId: "555"
+      },
+      db,
+      executor
+    });
+
+    expect(result).toEqual({
+      status: "completed",
+      analysisRunId: "analysis-run-uuid"
+    });
+    expect(executor).toHaveBeenCalledOnce();
+    expect(db.analysisRun.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({
+          status: AnalysisStatus.RUNNING,
+          riskScore: null,
+          riskLevel: null,
+          errorMessage: null,
+          completedAt: null,
+          failedAt: null
+        })
+      })
+    );
   });
 
   it("marks analysis failed and rethrows when the pipeline fails", async () => {

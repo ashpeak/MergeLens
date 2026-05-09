@@ -121,6 +121,8 @@ const tagPatterns: Array<{
     tag: "api-route",
     pathPatterns: [
       /(^|\/)(api|routes?|controllers?)\//,
+      /(^|\/)(routes?|router|controller)\.[cm]?[jt]sx?$/,
+      /(^|\/)server\/routes?\.[cm]?[jt]sx?$/,
       /(^|\/)pages\/api\//,
       /(^|\/)app\/api\//
     ]

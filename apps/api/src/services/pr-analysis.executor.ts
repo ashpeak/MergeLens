@@ -3,7 +3,7 @@ import { createInstallationAccessToken } from "../github/github-app-auth.js";
 import { GitHubClient } from "../github/github-client.js";
 import {
   GitHubRestIssueCommentClient,
-  postOrUpdateReviewForgeComment
+  postReviewForgeComment
 } from "../github/pr-comment.service.js";
 import type {
   AnalysisExecutionContext,
@@ -11,13 +11,32 @@ import type {
   GitHubPrCommentPoster
 } from "./analysis.service.js";
 
-function suggestTestsFromChangedFiles(
+export function suggestTestsFromChangedFiles(
   fileChanges: ReturnType<typeof parseGitHubChangedFiles>
 ) {
+  const sourceFilePattern = /\.(c|m)?[jt]sx?$|\.py$|\.rb$|\.go$|\.rs$|\.java$|\.cs$/i;
+
   return [
     ...new Set(
       fileChanges
-        .filter((change) => !change.isTestFile)
+        .filter(
+          (change) =>
+            !change.isTestFile &&
+            !change.isConfigFile &&
+            !change.isDependencyFile &&
+            !change.isMigrationFile &&
+            sourceFilePattern.test(change.path) &&
+            (change.totalChanges >= 15 ||
+              change.riskTags.some((tag) =>
+                [
+                  "auth",
+                  "payment",
+                  "api-route",
+                  "security",
+                  "core-service"
+                ].includes(tag)
+              ))
+        )
         .map((change) => {
           const extensionMatch = change.path.match(/\.[^.]+$/);
           const extension = extensionMatch?.[0] ?? ".test.ts";
@@ -28,7 +47,7 @@ function suggestTestsFromChangedFiles(
           return `${withoutExtension}.test${extension}`;
         })
     )
-  ].slice(0, 10);
+  ].slice(0, 6);
 }
 
 export async function executeGitHubPrAnalysis(
@@ -65,7 +84,7 @@ export async function createGitHubPrCommentPoster(
       token: installationToken.token
     });
 
-    return postOrUpdateReviewForgeComment({
+    return postReviewForgeComment({
       ...input,
       client
     });

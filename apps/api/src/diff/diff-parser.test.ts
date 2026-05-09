@@ -119,4 +119,15 @@ describe("diff parser", () => {
     expect(parsed[0]?.riskTags).toContain("dependency");
     expect(parsed[1]?.riskTags).toContain("auth");
   });
+
+  it("classifies common Express route files as API routes", () => {
+    const parsed = parseGitHubChangedFile({
+      filename: "server/routes.ts",
+      status: "modified",
+      additions: 12,
+      deletions: 3
+    });
+
+    expect(parsed.riskTags).toContain("api-route");
+  });
 });

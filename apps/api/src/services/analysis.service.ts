@@ -342,7 +342,7 @@ export async function processPrAnalysisJob({
     }
   });
 
-  if (existingAnalysisRun?.status === AnalysisStatus.COMPLETED) {
+  if (existingAnalysisRun?.status === AnalysisStatus.COMPLETED && !payload.force) {
     return {
       status: "already_completed",
       analysisRunId: existingAnalysisRun.id

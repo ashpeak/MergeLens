@@ -24,7 +24,7 @@ const envSchema = z.object({
   ANTHROPIC_API_KEY: z.string().optional().default(""),
   GOOGLE_CLOUD_PROJECT: z.string().optional().default("project-demo-500016"),
   GOOGLE_CLOUD_LOCATION: z.string().optional().default("global"),
-  GOOGLE_GENAI_MODEL: z.string().optional().default("gemini-2.5-flash-lite"),
+  GOOGLE_GENAI_MODEL: z.string().optional().default("gemini-2.5-pro"),
   VERTEX_AI_PROJECT_ID: z.string().optional().default(""),
   VERTEX_AI_LOCATION: z.string().optional().default(""),
   VERTEX_AI_MODEL: z.string().optional().default(""),

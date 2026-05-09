@@ -10,4 +10,7 @@ export type PrAnalysisJobPayload = {
   headSha: string;
   baseSha?: string;
   deliveryId: string;
+  force?: boolean;
+  requestedBy?: string;
+  requestedByCommentId?: string;
 };
