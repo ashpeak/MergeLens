@@ -142,7 +142,7 @@ const tagPatterns: Array<{
       /(^|\/)(security|crypto|csrf|cors|secrets?|tokens?)(\/|\.|-|_)/
     ],
     patchPattern:
-      /\b(secret|authorization|token|password|encrypt|decrypt|csrf|cors|xss|sql injection|private key)\b/i
+      /\b(secret|authorization|token|password|encrypt|decrypt|csrf|cors|xss|private key)\b/i
   },
   {
     tag: "core-service",

@@ -96,7 +96,36 @@ describe("prompt builder", () => {
         })
       ],
       risk,
-      suggestedTests: ["payment.routes.test.ts"]
+      suggestedTests: ["payment.routes.test.ts"],
+      astReviewContext: {
+        parser: "tree-sitter",
+        files: [
+          {
+            path: "apps/api/src/routes/payment.routes.ts",
+            language: "typescript",
+            riskTags: ["payment", "api-route"],
+            imports: ["./payment.service"],
+            symbols: [
+              {
+                name: "createPaymentRoute",
+                kind: "function",
+                startLine: 10,
+                endLine: 30,
+                changed: true
+              }
+            ],
+            apiEndpoints: [
+              {
+                method: "POST",
+                route: "/api/payments",
+                startLine: 12,
+                changed: true
+              }
+            ],
+            changedLineCount: 3
+          }
+        ]
+      }
     });
 
     expect(input).toMatchObject({
@@ -119,7 +148,21 @@ describe("prompt builder", () => {
         reasons: ["Payment-related files were changed."]
       },
       affectedModules: ["routes"],
-      suggestedTests: ["payment.routes.test.ts"]
+      suggestedTests: ["payment.routes.test.ts"],
+      astReviewContext: expect.objectContaining({
+        parser: "tree-sitter",
+        files: [
+          expect.objectContaining({
+            path: "apps/api/src/routes/payment.routes.ts",
+            apiEndpoints: [
+              expect.objectContaining({
+                method: "POST",
+                route: "/api/payments"
+              })
+            ]
+          })
+        ]
+      })
     });
   });
 
@@ -171,6 +214,7 @@ describe("prompt builder", () => {
     const prompt = buildReportPrompt(input);
 
     expect(prompt.system).toContain("structured pull request risk report");
+    expect(prompt.system).toContain("astReviewContext");
     expect(prompt.user).toContain("acme/checkout-service");
     expect(prompt.user).not.toContain("node_modules");
   });

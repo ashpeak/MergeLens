@@ -74,7 +74,8 @@ The initial MVP uses heuristic import parsing to build relationships such as:
 - service to repository relationships
 - nearby test file mapping
 
-Future versions can replace or enhance this with AST parsing or Tree-sitter.
+The worker now augments path and patch heuristics with Tree-sitter AST context
+for changed JavaScript and TypeScript files.
 
 ### Risk scoring engine
 
@@ -97,6 +98,11 @@ Risk is calculated using rules such as:
 - missing test updates
 - auth/payment/security-related changes
 - core service changes
+
+ReviewForge separates generic risk tags from evidence-backed findings. Generic
+tags identify review scope; confirmed findings require changed-line evidence,
+such as leaked environment data, credential-bearing URLs, interpolated SQL,
+API response contract changes, or unsafe type escapes.
 
 ### Impacted test recommendations
 
@@ -646,8 +652,8 @@ The first version should include:
 
 ## Future improvements
 
-- AST-based code analysis
-- Tree-sitter integration
+- deeper AST-based code analysis beyond changed JavaScript/TypeScript files
+- Tree-sitter dependency graph expansion
 - dependency graph visualization
 - semantic code search
 - historical PR risk trends

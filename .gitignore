@@ -8,6 +8,7 @@ out/
 coverage/
 apps/api/src/generated/prisma/
 *.tsbuildinfo
+.reviewforge/
 
 # Environment files
 .env

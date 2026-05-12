@@ -1,3 +1,5 @@
+import { buildAstReviewContext } from "../analysis/ast-review-context.js";
+import { buildEvidenceFindings } from "../analysis/evidence-finding-engine.js";
 import { parseGitHubChangedFiles } from "../diff/diff-parser.js";
 import { createInstallationAccessToken } from "../github/github-app-auth.js";
 import { GitHubClient } from "../github/github-client.js";
@@ -5,6 +7,7 @@ import {
   GitHubRestIssueCommentClient,
   postReviewForgeComment
 } from "../github/pr-comment.service.js";
+import { checkoutGitHubRepository } from "../repository/repo-checkout.service.js";
 import type {
   AnalysisExecutionContext,
   CompletedAnalysisResult,
@@ -65,11 +68,37 @@ export async function executeGitHubPrAnalysis(
     pullRequestNumber: context.payload.pullRequestNumber
   });
   const fileChanges = parseGitHubChangedFiles(changedFiles);
+  const astReviewContext = await checkoutGitHubRepository({
+    owner: context.payload.owner,
+    repo: context.payload.repo,
+    headSha: context.payload.headSha,
+    token: installationToken.token
+  })
+    .then((checkout) =>
+      buildAstReviewContext({
+        checkoutPath: checkout.checkoutPath,
+        fileChanges
+      })
+    )
+    .catch((error) => ({
+      parser: "tree-sitter" as const,
+      files: [],
+      errorMessage:
+        error instanceof Error
+          ? error.message
+          : "Unknown repository checkout or AST parsing error"
+    }));
+  const evidenceFindings = buildEvidenceFindings({
+    fileChanges,
+    astReviewContext
+  });
 
   return {
     status: "completed",
     fileChanges,
-    suggestedTests: suggestTestsFromChangedFiles(fileChanges)
+    suggestedTests: suggestTestsFromChangedFiles(fileChanges),
+    astReviewContext,
+    evidenceFindings
   };
 }
 

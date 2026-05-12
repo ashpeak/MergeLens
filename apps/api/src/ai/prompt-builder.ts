@@ -1,4 +1,6 @@
 import type { PullRequest, Repository } from "../generated/prisma/client.js";
+import type { AstReviewContext } from "../analysis/ast-review-context.js";
+import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 import type { ParsedFileChange, RiskTag } from "../diff/diff-parser.js";
 import type { RiskAssessment } from "../risk/risk-engine.js";
 import { toReportRiskLevel } from "./report-schema.js";
@@ -40,6 +42,8 @@ export type ReportGenerationInput = {
   affectedModules: string[];
   suggestedTests: string[];
   selectedDiffSnippets: SelectedDiffSnippet[];
+  astReviewContext?: AstReviewContext;
+  evidenceFindings: EvidenceFinding[];
 };
 
 export type BuildReportGenerationInputOptions = {
@@ -48,6 +52,8 @@ export type BuildReportGenerationInputOptions = {
   fileChanges: ParsedFileChange[];
   risk: RiskAssessment;
   suggestedTests?: string[];
+  astReviewContext?: AstReviewContext;
+  evidenceFindings?: EvidenceFinding[];
   maxChangedFilesSummarized?: number;
   maxDiffSnippets?: number;
   maxSnippetLines?: number;
@@ -133,6 +139,8 @@ export function buildReportGenerationInput({
   fileChanges,
   risk,
   suggestedTests = [],
+  astReviewContext,
+  evidenceFindings = [],
   maxChangedFilesSummarized = defaultMaxChangedFilesSummarized,
   maxDiffSnippets = defaultMaxDiffSnippets,
   maxSnippetLines = defaultMaxSnippetLines
@@ -176,6 +184,8 @@ export function buildReportGenerationInput({
     },
     affectedModules,
     suggestedTests,
+    astReviewContext,
+    evidenceFindings,
     selectedDiffSnippets: selectDiffSnippets(fileChanges, {
       maxDiffSnippets,
       maxSnippetLines
@@ -191,6 +201,10 @@ export function buildReportPrompt(input: ReportGenerationInput) {
         "Treat the deterministic risk score, risk level, and findings as the source of truth; do not inflate risk beyond the provided evidence.",
         "Do not invent files, tests, or risk signals.",
         "If suggestedTests is empty, say to run the repository's normal existing test suite instead of inventing new test filenames.",
+        "Use astReviewContext to identify changed functions, route handlers, imports, and API endpoints before describing impact.",
+        "Use evidenceFindings as the only source for concrete defect claims.",
+        "If evidenceFindings is empty, explicitly say no evidence-backed defects were detected by static checks and do not claim vulnerabilities, data leaks, injection, or breaking changes.",
+        "Treat generic risk reasons such as API_ROUTE_CHANGED, SECURITY_CHANGED, and NO_TESTS_CHANGED as review scope, not as proof of a defect.",
         "Prioritize concrete code risks over generic advice about adding tests."
       ].join(" "),
     user: JSON.stringify(input, null, 2)

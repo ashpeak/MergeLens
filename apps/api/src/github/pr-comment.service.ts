@@ -1,5 +1,6 @@
 import type { RiskLevel } from "../generated/prisma/enums.js";
 import type { ReviewForgeReport } from "../ai/report-schema.js";
+import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 
 export const REVIEWFORGE_COMMENT_MARKER_PREFIX = "<!-- reviewforge:report";
 
@@ -35,6 +36,7 @@ export type ReviewForgePrCommentInput = {
   riskScore: number;
   riskLevel: RiskLevel;
   report: ReviewForgeReport;
+  evidenceFindings?: EvidenceFinding[];
 };
 
 export type PostOrUpdateReviewForgeCommentInput =
@@ -78,6 +80,19 @@ function renderList(items: string[]) {
   return items.map((item) => `- ${item}`).join("\n");
 }
 
+function renderEvidenceFindings(findings: EvidenceFinding[] | undefined) {
+  if (!findings || findings.length === 0) {
+    return "No evidence-backed defects were detected by static checks.";
+  }
+
+  return findings
+    .map(
+      (finding) =>
+        `- **${finding.severity.toUpperCase()} ${finding.title}** (${finding.path}:${finding.line})\n  - Evidence: \`${finding.evidence.replaceAll("`", "\\`")}\`\n  - Fix: ${finding.recommendation}`
+    )
+    .join("\n");
+}
+
 export function renderReviewForgePrComment(input: ReviewForgePrCommentInput) {
   const marker = createReviewForgeCommentMarker({
     repositoryId: input.repositoryId,
@@ -93,6 +108,9 @@ export function renderReviewForgePrComment(input: ReviewForgePrCommentInput) {
 
 ### Summary
 ${input.report.summary}
+
+### Evidence-backed Findings
+${renderEvidenceFindings(input.evidenceFindings)}
 
 ### Main Risks
 ${renderList(input.report.mainRisks)}

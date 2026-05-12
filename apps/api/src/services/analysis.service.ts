@@ -6,6 +6,8 @@ import {
   buildReportGenerationInput,
   type ReportGenerationInput
 } from "../ai/prompt-builder.js";
+import type { AstReviewContext } from "../analysis/ast-review-context.js";
+import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 import {
   Prisma,
   type AnalysisRun,
@@ -92,6 +94,8 @@ export type CompletedAnalysisResult = {
   riskLevel?: RiskLevel;
   reportJson?: Prisma.InputJsonValue;
   githubCommentId?: string;
+  astReviewContext?: AstReviewContext;
+  evidenceFindings?: EvidenceFinding[];
 };
 
 export type SkippedAnalysisResult = {
@@ -263,7 +267,9 @@ async function replaceRiskFindings(
 
 function buildAnalysisReportJson(
   risk: RiskAssessment,
-  aiReport?: AiReportGenerationResult
+  aiReport?: AiReportGenerationResult,
+  astReviewContext?: AstReviewContext,
+  evidenceFindings?: EvidenceFinding[]
 ): Prisma.InputJsonValue {
   return {
     risk: {
@@ -285,6 +291,16 @@ function buildAnalysisReportJson(
                 }
               : {})
           }
+        }
+      : {}),
+    ...(astReviewContext
+      ? {
+          astReviewContext: astReviewContext as unknown as Prisma.InputJsonValue
+        }
+      : {}),
+    ...(evidenceFindings
+      ? {
+          evidenceFindings: evidenceFindings as unknown as Prisma.InputJsonValue
         }
       : {})
   };
@@ -424,7 +440,9 @@ export async function processPrAnalysisJob({
               pullRequest,
               fileChanges: result.fileChanges,
               risk: riskAssessment,
-              suggestedTests: result.suggestedTests
+              suggestedTests: result.suggestedTests,
+              astReviewContext: result.astReviewContext,
+              evidenceFindings: result.evidenceFindings
             })
           )
         : undefined;
@@ -440,7 +458,12 @@ export async function processPrAnalysisJob({
         reportJson:
           result.reportJson ??
           (riskAssessment
-            ? buildAnalysisReportJson(riskAssessment, aiReport)
+            ? buildAnalysisReportJson(
+                riskAssessment,
+                aiReport,
+                result.astReviewContext,
+                result.evidenceFindings
+              )
             : undefined),
         githubCommentId: result.githubCommentId,
         completedAt: new Date(),
@@ -463,7 +486,8 @@ export async function processPrAnalysisJob({
           headSha: payload.headSha,
           riskScore: riskAssessment.score,
           riskLevel: riskAssessment.level,
-          report: aiReport.report
+          report: aiReport.report,
+          evidenceFindings: result.evidenceFindings
         });
 
         await db.analysisRun.update({

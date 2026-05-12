@@ -59,8 +59,44 @@ describe("PR comment service", () => {
     );
     expect(body).toContain("**Risk:** High (72/100)");
     expect(body).toContain("**Commit:** `abcdef123456`");
+    expect(body).toContain("### Evidence-backed Findings");
+    expect(body).toContain(
+      "No evidence-backed defects were detected by static checks."
+    );
     expect(body).toContain("### Reviewer Checklist");
     expect(body).toContain("- Review payment route behavior.");
+  });
+
+  it("renders concrete evidence-backed findings before generic risks", () => {
+    const body = renderReviewForgePrComment({
+      repositoryId: "repository-uuid",
+      pullRequestNumber: 42,
+      headSha: "abcdef1234567890",
+      riskScore: 90,
+      riskLevel: RiskLevel.CRITICAL,
+      report,
+      evidenceFindings: [
+        {
+          code: "SQL_INJECTION",
+          severity: "critical",
+          category: "security",
+          title: "SQL query is built from interpolated input",
+          description: "Interpolated request input reaches SQL.",
+          path: "server/routes.ts",
+          line: 18,
+          evidence: "const query = `SELECT * FROM users WHERE username = '${q}'`;",
+          recommendation: "Use parameterized queries.",
+          confidence: 0.92
+        }
+      ]
+    });
+
+    expect(body).toContain(
+      "**CRITICAL SQL query is built from interpolated input** (server/routes.ts:18)"
+    );
+    expect(body).toContain(
+      "Evidence: `const query = \\`SELECT * FROM users WHERE username = '${q}'\\`;"
+    );
   });
 
   it("finds an existing ReviewForge comment by marker", () => {

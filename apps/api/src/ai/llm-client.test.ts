@@ -34,6 +34,7 @@ const input: ReportGenerationInput = {
   },
   affectedModules: ["routes"],
   suggestedTests: ["payment.routes.test.ts"],
+  evidenceFindings: [],
   selectedDiffSnippets: []
 };
 

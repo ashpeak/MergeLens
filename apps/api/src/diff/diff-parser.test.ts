@@ -130,4 +130,22 @@ describe("diff parser", () => {
 
     expect(parsed.riskTags).toContain("api-route");
   });
+
+  it("does not tag safe explanatory SQL injection comments as security findings", () => {
+    const parsed = parseGitHubChangedFile({
+      filename: "server/routes.ts",
+      status: "modified",
+      additions: 12,
+      deletions: 0,
+      patch: `@@ -1,3 +1,8 @@
++  // Safe search endpoint using memory store lookup (prevents SQL Injection)
++  app.get("/api/search", async (req, res) => {
++    const user = await storage.getUserByUsername(String(req.query.q));
++    res.json({ success: true, userExists: !!user });
++  });`
+    });
+
+    expect(parsed.riskTags).toContain("api-route");
+    expect(parsed.riskTags).not.toContain("security");
+  });
 });
