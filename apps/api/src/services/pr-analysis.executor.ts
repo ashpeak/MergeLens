@@ -7,6 +7,10 @@ import {
   GitHubRestIssueCommentClient,
   postReviewForgeComment
 } from "../github/pr-comment.service.js";
+import {
+  GitHubRestPullRequestReviewClient,
+  postReviewForgeInlineReview
+} from "../github/pr-review.service.js";
 import { checkoutGitHubRepository } from "../repository/repo-checkout.service.js";
 import type {
   AnalysisExecutionContext,
@@ -112,10 +116,28 @@ export async function createGitHubPrCommentPoster(
     const client = new GitHubRestIssueCommentClient({
       token: installationToken.token
     });
-
-    return postReviewForgeComment({
+    const reviewClient = new GitHubRestPullRequestReviewClient({
+      token: installationToken.token
+    });
+    const summaryComment = await postReviewForgeComment({
       ...input,
       client
     });
+
+    try {
+      await postReviewForgeInlineReview({
+        ...input,
+        client: reviewClient
+      });
+    } catch (error) {
+      console.warn("ReviewForge inline PR review comments failed", {
+        owner: input.owner,
+        repo: input.repo,
+        pullRequestNumber: input.pullRequestNumber,
+        error: error instanceof Error ? error.message : "Unknown error"
+      });
+    }
+
+    return summaryComment;
   };
 }

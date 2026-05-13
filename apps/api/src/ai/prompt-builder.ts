@@ -26,6 +26,19 @@ export type SelectedDiffSnippet = {
   patch: string;
 };
 
+export type SpecialistReviewPassName =
+  | "security"
+  | "correctness"
+  | "api-contract";
+
+export type SpecialistReviewPass = {
+  pass: SpecialistReviewPassName;
+  summary: string;
+  findings: string[];
+  confidence: "low" | "medium" | "high";
+  recommendation: string;
+};
+
 export type ReportGenerationInput = {
   repository: {
     owner: string;
@@ -44,6 +57,7 @@ export type ReportGenerationInput = {
   selectedDiffSnippets: SelectedDiffSnippet[];
   astReviewContext?: AstReviewContext;
   evidenceFindings: EvidenceFinding[];
+  specialistReviewPasses?: SpecialistReviewPass[];
 };
 
 export type BuildReportGenerationInputOptions = {
@@ -208,5 +222,56 @@ export function buildReportPrompt(input: ReportGenerationInput) {
         "Prioritize concrete code risks over generic advice about adding tests."
       ].join(" "),
     user: JSON.stringify(input, null, 2)
+  };
+}
+
+export function buildSpecialistReviewPrompt(
+  input: ReportGenerationInput,
+  pass: SpecialistReviewPassName
+) {
+  const focusByPass: Record<SpecialistReviewPassName, string> = {
+    security:
+      "Review only concrete security issues such as secret exposure, injection, auth bypass, or sensitive data leakage.",
+    correctness:
+      "Review only concrete correctness issues such as runtime crashes, invalid state, unsafe type escapes, broken control flow, or likely regressions.",
+    "api-contract":
+      "Review only API contract impact: added/removed endpoints, response shape changes, request validation, and caller compatibility."
+  };
+
+  return {
+    system: [
+      `You are the ReviewForge ${pass} specialist reviewer.`,
+      focusByPass[pass],
+      "Use evidenceFindings as the only source for confirmed defects.",
+      "Use astReviewContext and selectedDiffSnippets only to explain scope and impact.",
+      "If there is no evidence for this pass, return an empty findings array and say no evidence-backed issue was found.",
+      "Do not invent vulnerabilities, breaking changes, or missing tests."
+    ].join(" "),
+    user: JSON.stringify(
+      {
+        pass,
+        repository: input.repository,
+        pullRequest: input.pullRequest,
+        changeSummary: input.changeSummary,
+        risk: input.risk,
+        affectedModules: input.affectedModules,
+        suggestedTests: input.suggestedTests,
+        evidenceFindings: input.evidenceFindings.filter((finding) => {
+          if (pass === "security") {
+            return finding.category === "security";
+          }
+
+          if (pass === "correctness") {
+            return finding.category === "correctness";
+          }
+
+          return finding.category === "api-contract";
+        }),
+        astReviewContext: input.astReviewContext,
+        selectedDiffSnippets: input.selectedDiffSnippets
+      },
+      null,
+      2
+    )
   };
 }

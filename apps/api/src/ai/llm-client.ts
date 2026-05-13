@@ -1,8 +1,15 @@
 import { GoogleGenAI } from "@google/genai";
+import { z } from "zod";
 
 import { env } from "../config/env.js";
 import { RiskLevel } from "../generated/prisma/enums.js";
-import { buildReportPrompt, type ReportGenerationInput } from "./prompt-builder.js";
+import {
+  buildReportPrompt,
+  buildSpecialistReviewPrompt,
+  type ReportGenerationInput,
+  type SpecialistReviewPass,
+  type SpecialistReviewPassName
+} from "./prompt-builder.js";
 import {
   createFallbackReport,
   validateReviewForgeReport,
@@ -19,6 +26,12 @@ export type LlmProviderName =
 export type LlmProvider = {
   name: LlmProviderName;
   generateReport(input: ReportGenerationInput): Promise<unknown>;
+  generateReview?(
+    input: ReportGenerationInput
+  ): Promise<{
+    report: unknown;
+    specialistReviewPasses?: SpecialistReviewPass[];
+  }>;
 };
 
 export type AiReportGenerationResult = {
@@ -26,6 +39,7 @@ export type AiReportGenerationResult = {
   report: ReviewForgeReport;
   isFallback: boolean;
   errorMessage?: string;
+  specialistReviewPasses?: SpecialistReviewPass[];
 };
 
 type GoogleGenAiClient = {
@@ -195,6 +209,44 @@ const reviewForgeReportJsonSchema = {
   ]
 } as const;
 
+const specialistReviewPassJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "findings", "confidence", "recommendation"],
+  properties: {
+    summary: {
+      type: "string"
+    },
+    findings: {
+      type: "array",
+      items: {
+        type: "string"
+      }
+    },
+    confidence: {
+      type: "string",
+      enum: ["low", "medium", "high"]
+    },
+    recommendation: {
+      type: "string"
+    }
+  },
+  propertyOrdering: ["summary", "findings", "confidence", "recommendation"]
+} as const;
+
+const specialistReviewPasses: SpecialistReviewPassName[] = [
+  "security",
+  "correctness",
+  "api-contract"
+];
+
+const specialistReviewPassSchema = z.object({
+  summary: z.string().min(1),
+  findings: z.array(z.string()),
+  confidence: z.enum(["low", "medium", "high"]),
+  recommendation: z.string().min(1)
+});
+
 export class VertexAiLlmProvider implements LlmProvider {
   readonly name = "vertex" as const;
 
@@ -208,6 +260,41 @@ export class VertexAiLlmProvider implements LlmProvider {
   ) {}
 
   async generateReport(input: ReportGenerationInput): Promise<unknown> {
+    const config = this.getConfig();
+    const prompt = buildReportPrompt(input);
+    const client = this.getClient(config);
+    const response = await client.models.generateContent({
+      model: config.model,
+      contents: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`,
+      config: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+        responseJsonSchema: reviewForgeReportJsonSchema
+      }
+    });
+    const text = response.text;
+
+    if (!text) {
+      throw new Error("Google Gen AI response did not include report text.");
+    }
+
+    return extractJsonFromText(text);
+  }
+
+  async generateReview(input: ReportGenerationInput) {
+    const specialistResults = await this.generateSpecialistReviewPasses(input);
+    const report = await this.generateReport({
+      ...input,
+      specialistReviewPasses: specialistResults
+    });
+
+    return {
+      report,
+      specialistReviewPasses: specialistResults
+    };
+  }
+
+  private getConfig() {
     const projectId =
       this.options.projectId ||
       env.GOOGLE_CLOUD_PROJECT ||
@@ -229,31 +316,58 @@ export class VertexAiLlmProvider implements LlmProvider {
       );
     }
 
-    const prompt = buildReportPrompt(input);
-    const client =
+    return {
+      projectId,
+      location,
+      model
+    };
+  }
+
+  private getClient(config: { projectId: string; location: string }) {
+    return (
       this.options.client ??
       new GoogleGenAI({
         vertexai: true,
-        project: projectId,
-        location,
+        project: config.projectId,
+        location: config.location,
         apiVersion: "v1"
-      });
-    const response = await client.models.generateContent({
-      model,
-      contents: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`,
-      config: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-        responseJsonSchema: reviewForgeReportJsonSchema
-      }
-    });
-    const text = response.text;
+      })
+    );
+  }
 
-    if (!text) {
-      throw new Error("Google Gen AI response did not include report text.");
+  private async generateSpecialistReviewPasses(input: ReportGenerationInput) {
+    const config = this.getConfig();
+    const client = this.getClient(config);
+    const results: SpecialistReviewPass[] = [];
+
+    for (const pass of specialistReviewPasses) {
+      const prompt = buildSpecialistReviewPrompt(input, pass);
+      const response = await client.models.generateContent({
+        model: config.model,
+        contents: `${prompt.system}\n\nReturn only valid JSON matching the specialist review pass schema.\n\n${prompt.user}`,
+        config: {
+          temperature: 0.1,
+          responseMimeType: "application/json",
+          responseJsonSchema: specialistReviewPassJsonSchema
+        }
+      });
+      const text = response.text;
+
+      if (!text) {
+        throw new Error(`Google Gen AI ${pass} pass did not include text.`);
+      }
+
+      const parsedPass = specialistReviewPassSchema.parse(
+        extractJsonFromText(text)
+      );
+
+      results.push({
+        pass,
+        ...parsedPass
+      });
     }
 
-    return extractJsonFromText(text);
+    return results;
   }
 }
 
@@ -277,13 +391,20 @@ export async function generateReviewForgeReport(
   provider: LlmProvider = createLlmProvider()
 ): Promise<AiReportGenerationResult> {
   try {
-    const rawReport = await provider.generateReport(input);
+    const reviewResult = provider.generateReview
+      ? await provider.generateReview(input)
+      : {
+          report: await provider.generateReport(input),
+          specialistReviewPasses: undefined
+        };
+    const rawReport = reviewResult.report;
     const report = validateReviewForgeReport(rawReport);
 
     return {
       provider: provider.name,
       report,
-      isFallback: false
+      isFallback: false,
+      specialistReviewPasses: reviewResult.specialistReviewPasses
     };
   } catch (error) {
     const errorMessage =

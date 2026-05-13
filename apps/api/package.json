@@ -14,6 +14,7 @@
     "start": "node dist/server.js",
     "worker": "tsx watch src/workers/pr-analysis.worker.ts",
     "worker:start": "node dist/workers/pr-analysis.worker.js",
+    "eval:quality": "tsx src/evals/run-review-quality-eval.ts",
     "test": "vitest run",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit"
   },

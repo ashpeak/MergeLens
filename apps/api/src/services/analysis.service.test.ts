@@ -505,6 +505,7 @@ describe("analysis service", () => {
           status: AnalysisStatus.RUNNING,
           riskScore: null,
           riskLevel: null,
+          githubCommentId: null,
           errorMessage: null,
           completedAt: null,
           failedAt: null

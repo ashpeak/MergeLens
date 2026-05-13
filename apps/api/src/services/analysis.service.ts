@@ -285,6 +285,12 @@ function buildAnalysisReportJson(
           ai: {
             provider: aiReport.provider,
             isFallback: aiReport.isFallback,
+            ...(aiReport.specialistReviewPasses
+              ? {
+                  specialistReviewPasses:
+                    aiReport.specialistReviewPasses as unknown as Prisma.InputJsonValue
+                }
+              : {}),
             ...(aiReport.errorMessage
               ? {
                   errorMessage: aiReport.errorMessage
@@ -390,6 +396,7 @@ export async function processPrAnalysisJob({
       riskScore: null,
       riskLevel: null,
       reportJson: Prisma.DbNull,
+      githubCommentId: null,
       errorMessage: null,
       startedAt,
       completedAt: null,

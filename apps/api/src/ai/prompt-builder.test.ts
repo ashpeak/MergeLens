@@ -7,6 +7,7 @@ import type { RiskAssessment } from "../risk/risk-engine.js";
 import {
   buildReportGenerationInput,
   buildReportPrompt,
+  buildSpecialistReviewPrompt,
   selectDiffSnippets
 } from "./prompt-builder.js";
 
@@ -217,5 +218,46 @@ describe("prompt builder", () => {
     expect(prompt.system).toContain("astReviewContext");
     expect(prompt.user).toContain("acme/checkout-service");
     expect(prompt.user).not.toContain("node_modules");
+  });
+
+  it("builds specialist prompts that only include evidence for that pass", () => {
+    const input = buildReportGenerationInput({
+      repository,
+      pullRequest,
+      fileChanges: [change({})],
+      risk,
+      evidenceFindings: [
+        {
+          code: "SQL_INJECTION",
+          severity: "critical",
+          category: "security",
+          title: "SQL query is built from interpolated input",
+          description: "Interpolated SQL.",
+          path: "server/routes.ts",
+          line: 18,
+          evidence: "const query = `SELECT * FROM users WHERE username = '${q}'`;",
+          recommendation: "Use parameterized queries.",
+          confidence: 0.92
+        },
+        {
+          code: "API_RESPONSE_CONTRACT_CHANGE",
+          severity: "high",
+          category: "api-contract",
+          title: "API response shape changed",
+          description: "Response shape changed.",
+          path: "server/routes.ts",
+          line: 30,
+          evidence: "return res.json({ answerText: response.answer });",
+          recommendation: "Keep the existing response shape.",
+          confidence: 0.82
+        }
+      ]
+    });
+
+    const securityPrompt = buildSpecialistReviewPrompt(input, "security");
+
+    expect(securityPrompt.system).toContain("security specialist reviewer");
+    expect(securityPrompt.user).toContain("SQL_INJECTION");
+    expect(securityPrompt.user).not.toContain("API_RESPONSE_CONTRACT_CHANGE");
   });
 });

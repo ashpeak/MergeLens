@@ -86,19 +86,36 @@ describe("LLM client abstraction", () => {
   });
 
   it("generates a structured report with Vertex AI", async () => {
-    const generateContent = vi.fn().mockResolvedValue({
-      text: JSON.stringify({
-        summary: "Vertex generated summary.",
-        riskLevel: "High",
-        mainRisks: ["Payment-related files were changed."],
-        affectedModules: ["routes"],
-        suggestedTests: ["payment.routes.test.ts"],
-        reviewerChecklist: ["Review payment route behavior."],
-        possibleBreakingChanges: ["Checkout payments may fail."],
-        suggestedImprovements: ["Add regression tests."],
-        finalRecommendation: "Review carefully before merge."
+    const passResponse = {
+      summary: "No evidence-backed issue found.",
+      findings: [],
+      confidence: "high",
+      recommendation: "Proceed with normal review."
+    };
+    const generateContent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        text: JSON.stringify(passResponse)
       })
-    });
+      .mockResolvedValueOnce({
+        text: JSON.stringify(passResponse)
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify(passResponse)
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          summary: "Vertex generated summary.",
+          riskLevel: "High",
+          mainRisks: ["Payment-related files were changed."],
+          affectedModules: ["routes"],
+          suggestedTests: ["payment.routes.test.ts"],
+          reviewerChecklist: ["Review payment route behavior."],
+          possibleBreakingChanges: ["Checkout payments may fail."],
+          suggestedImprovements: ["Add regression tests."],
+          finalRecommendation: "Review carefully before merge."
+        })
+      });
     const provider = new VertexAiLlmProvider({
       projectId: "reviewforge-project",
       location: "global",
@@ -118,9 +135,30 @@ describe("LLM client abstraction", () => {
       report: {
         summary: "Vertex generated summary.",
         riskLevel: "High"
-      }
+      },
+      specialistReviewPasses: [
+        expect.objectContaining({ pass: "security" }),
+        expect.objectContaining({ pass: "correctness" }),
+        expect.objectContaining({ pass: "api-contract" })
+      ]
     });
-    expect(generateContent).toHaveBeenCalledWith(
+    expect(generateContent).toHaveBeenCalledTimes(4);
+    expect(generateContent).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        model: "gemini-2.5-pro",
+        contents: expect.stringContaining("security specialist reviewer"),
+        config: expect.objectContaining({
+          responseMimeType: "application/json",
+          responseJsonSchema: expect.objectContaining({
+            required: expect.arrayContaining(["summary", "findings"])
+          }),
+          temperature: 0.1
+        })
+      })
+    );
+    expect(generateContent).toHaveBeenNthCalledWith(
+      4,
       expect.objectContaining({
         model: "gemini-2.5-pro",
         config: expect.objectContaining({
@@ -136,9 +174,40 @@ describe("LLM client abstraction", () => {
         })
       })
     );
-    expect(generateContent.mock.calls[0]?.[0].contents).toContain(
+    expect(generateContent.mock.calls[3]?.[0].contents).toContain(
       "Return only valid JSON"
     );
+  });
+
+  it("falls back when a Vertex AI specialist pass is malformed", async () => {
+    const generateContent = vi.fn().mockResolvedValueOnce({
+      text: JSON.stringify({
+        summary: "Invalid pass without required fields."
+      })
+    });
+    const provider = new VertexAiLlmProvider({
+      projectId: "reviewforge-project",
+      location: "global",
+      model: "gemini-2.5-pro",
+      client: {
+        models: {
+          generateContent
+        }
+      }
+    });
+
+    const result = await generateReviewForgeReport(input, provider);
+
+    expect(result).toMatchObject({
+      provider: "vertex",
+      isFallback: true,
+      report: {
+        riskLevel: "High",
+        mainRisks: ["Payment-related files were changed."]
+      }
+    });
+    expect(result.errorMessage).toContain("findings");
+    expect(generateContent).toHaveBeenCalledTimes(1);
   });
 });
 

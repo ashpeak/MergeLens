@@ -117,9 +117,16 @@ Recommended tests:
 - payment-validation.integration.test.ts
 ```
 
-### AI-generated PR report
+### Multi-pass AI-generated PR report
 
 The LLM receives a carefully prepared context payload instead of the whole repository.
+For real AI generation, ReviewForge runs focused Gemini Pro reviewer passes before
+the final synthesis:
+
+- security review
+- correctness review
+- API contract review
+- final structured report synthesis
 
 The report includes:
 
@@ -139,6 +146,11 @@ After analysis, ReviewForge posts the generated report as a GitHub PR comment.
 
 Each analysis run creates a fresh ReviewForge comment so reruns and new commits
 are visible in the PR timeline.
+
+When static analysis finds concrete evidence-backed defects on changed lines,
+ReviewForge also creates a GitHub pull request review with inline comments on
+those exact lines. Inline comments are not generated from generic risk signals
+such as missing tests or API-route changes.
 
 ### Dashboard
 
@@ -184,10 +196,11 @@ flowchart TD
     I --> J[Repository Context Indexer]
     J --> K[Risk Scoring Engine]
     K --> L[Impacted Test Recommender]
-    L --> M[LLM Report Generator]
-    M --> N[PostgreSQL]
-    N --> O[Next.js Dashboard]
-    M --> P[GitHub PR Comment]
+    L --> M[Specialist Gemini Pro Review Passes]
+    M --> N[Structured Report Synthesis]
+    N --> O[PostgreSQL]
+    O --> P[Next.js Dashboard]
+    N --> Q[GitHub PR Comment]
 ```
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the detailed component design.
@@ -500,7 +513,7 @@ For the MVP, personal GitHub App installations are linked to a user when the ins
 
 ## Vertex AI / Google Gen AI setup
 
-ReviewForge uses the current `@google/genai` SDK with Vertex AI enabled for real structured report generation. Local development uses Google Application Default Credentials from the `gcloud` CLI.
+ReviewForge uses the current `@google/genai` SDK with Vertex AI enabled for real multi-pass structured report generation. Local development uses Google Application Default Credentials from the `gcloud` CLI.
 
 1. Install and authenticate the `gcloud` CLI.
 2. Select the GCP project.
@@ -541,6 +554,30 @@ The main dashboard at `/` shows only real database-backed data. If no GitHub rep
 ### Authentication status
 
 ReviewForge does not fake account creation or login. The current `/login` page uses GitHub OAuth and stores HTTP-only session cookies. Real dashboard APIs require authentication and scope data to installations linked to the authenticated user. Demo routes remain public.
+
+---
+
+## Review Quality Evaluation
+
+ReviewForge includes a curated deterministic eval dataset for review quality.
+It checks that known unsafe PR diffs produce evidence-backed findings, while
+safe PR diffs avoid false-positive findings.
+
+Run the eval with:
+
+```bash
+npm run eval:quality --workspace @reviewforge/api
+```
+
+The current eval reports:
+
+- case pass rate
+- evidence-finding precision
+- evidence-finding recall
+- false-positive finding count
+- missing finding count
+
+The dataset lives in `apps/api/src/evals/review-quality.dataset.ts`.
 
 ---
 
@@ -644,6 +681,7 @@ The first version should include:
 - impacted test recommendation
 - LLM-generated PR report
 - GitHub PR comment posting
+- evidence-backed inline GitHub review comments
 - PostgreSQL storage
 - basic dashboard
 - public demo mode
@@ -684,6 +722,7 @@ Project standards:
 - Redis/BullMQ queueing
 - GitHub API rate-limit handling
 - structured LLM output
+- review quality eval dataset
 - graceful failure handling
 - test coverage for core logic
 - polished recruiter-friendly dashboard
