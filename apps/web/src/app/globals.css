@@ -235,7 +235,6 @@ td span {
   padding: 14px;
 }
 
-.risk-row,
 .list-item,
 .metadata-list span {
   display: flex;
@@ -247,14 +246,21 @@ td span {
 }
 
 .risk-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
   background: var(--soft);
   margin-bottom: 8px;
+  border-radius: 7px;
+  padding: 11px 12px;
 }
 
 .dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 999px;
+  background: currentColor;
 }
 
 .list {
@@ -301,6 +307,31 @@ td span {
 
 .tone-neutral {
   background: var(--soft);
+  color: var(--muted);
+}
+
+.risk-row .dot.tone-low {
+  background: #1f7a46;
+  color: #1f7a46;
+}
+
+.risk-row .dot.tone-medium {
+  background: #b77900;
+  color: #b77900;
+}
+
+.risk-row .dot.tone-high {
+  background: #c62828;
+  color: #c62828;
+}
+
+.risk-row .dot.tone-critical {
+  background: #6f1118;
+  color: #6f1118;
+}
+
+.risk-row .dot.tone-neutral {
+  background: var(--muted);
   color: var(--muted);
 }
 
@@ -470,6 +501,11 @@ td span {
   .risk-row {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .risk-row {
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+    align-items: center;
   }
 
   th,

@@ -92,19 +92,21 @@ async function upsertInstallationAndRepository(
   >
 ) {
   const repositoryOwner = payload.repository.owner.login;
+  const accountLogin = payload.installation.account?.login ?? repositoryOwner;
+  const accountType = payload.installation.account?.type;
 
   const installation = await tx.installation.upsert({
     where: {
       githubInstallationId: BigInt(payload.installation.id)
     },
     update: {
-      accountLogin: payload.installation.account?.login,
-      accountType: payload.installation.account?.type
+      accountLogin,
+      accountType
     },
     create: {
       githubInstallationId: BigInt(payload.installation.id),
-      accountLogin: payload.installation.account?.login,
-      accountType: payload.installation.account?.type
+      accountLogin,
+      accountType
     }
   });
 

@@ -68,8 +68,8 @@ describe("risk engine", () => {
       )
     ]);
 
-    expect(result.score).toBe(82);
-    expect(result.rawScore).toBe(82);
+    expect(result.score).toBe(80);
+    expect(result.rawScore).toBe(80);
     expect(result.level).toBe(RiskLevel.CRITICAL);
     expect(result.findings.map((finding) => finding.code)).toEqual([
       "LINE_CHANGES_OVER_500",
@@ -181,15 +181,29 @@ describe("risk engine", () => {
       "API_ROUTE_CHANGED",
       "NO_TESTS_CHANGED"
     ]);
-    expect(result.score).toBe(22);
+    expect(result.score).toBe(12);
     expect(result.level).toBe(RiskLevel.LOW);
     expect(result.findings).toContainEqual(
       expect.objectContaining({
         code: "NO_TESTS_CHANGED",
         severity: RiskFindingSeverity.MEDIUM,
-        points: 10
+        points: 4
       })
     );
+  });
+
+  it("does not pin every safe additive API route change to the old 22 point score", () => {
+    const smallSafeRoute = scoreRisk([
+      taggedChange("server/routes.ts", ["api-route"], 12)
+    ]);
+    const broaderSafeRoute = scoreRisk([
+      taggedChange("server/routes.ts", ["api-route"], 80)
+    ]);
+
+    expect(smallSafeRoute.score).toBe(12);
+    expect(broaderSafeRoute.score).toBe(14);
+    expect(smallSafeRoute.score).not.toBe(22);
+    expect(broaderSafeRoute.score).not.toBe(22);
   });
 
   it("adds changed-file-count risk when a PR touches more than 20 files", () => {
@@ -257,7 +271,7 @@ describe("risk engine", () => {
       "NO_TESTS_CHANGED"
     ]);
     expect(result.score).toBe(100);
-    expect(result.rawScore).toBe(130);
+    expect(result.rawScore).toBe(128);
     expect(result.level).toBe(RiskLevel.CRITICAL);
   });
 });

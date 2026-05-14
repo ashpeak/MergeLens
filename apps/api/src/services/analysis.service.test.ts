@@ -271,11 +271,11 @@ describe("analysis service", () => {
     expect(db.analysisRun.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          riskScore: 67,
+          riskScore: 65,
           riskLevel: RiskLevel.HIGH,
           reportJson: expect.objectContaining({
             risk: expect.objectContaining({
-              score: 67,
+              score: 65,
               level: RiskLevel.HIGH
             }),
             report: expect.objectContaining({
@@ -299,7 +299,7 @@ describe("analysis service", () => {
           title: "Update checkout validation"
         }),
         risk: expect.objectContaining({
-          score: 67,
+          score: 65,
           level: "High"
         })
       })
@@ -363,7 +363,7 @@ describe("analysis service", () => {
         repositoryId: "repository-uuid",
         pullRequestNumber: 42,
         headSha: "head-sha",
-        riskScore: 47,
+        riskScore: 45,
         riskLevel: RiskLevel.MEDIUM,
         report: expect.objectContaining({
           summary: "Payment route risk detected."

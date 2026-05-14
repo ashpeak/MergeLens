@@ -181,6 +181,46 @@ describe("GitHub webhook service", () => {
     });
   });
 
+  it("falls back to repository owner when GitHub omits installation account details", async () => {
+    const { db, tx } = createEnqueueDbMock();
+
+    await processGitHubPullRequestWebhook({
+      deliveryId: "delivery-1",
+      eventName: "pull_request",
+      payload: createPullRequestPayload({
+        installation: {
+          id: 123456
+        },
+        repository: {
+          id: 987654,
+          name: "galgobot",
+          full_name: "ashpeak/galgobot",
+          default_branch: "main",
+          owner: {
+            login: "ashpeak"
+          }
+        }
+      }),
+      db,
+      queue: {
+        add: vi.fn().mockResolvedValue({ id: "job-id" })
+      }
+    });
+
+    expect(tx.installation.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({
+          accountLogin: "ashpeak",
+          accountType: undefined
+        }),
+        create: expect.objectContaining({
+          accountLogin: "ashpeak",
+          accountType: undefined
+        })
+      })
+    );
+  });
+
   it("treats repeated delivery IDs as duplicates", async () => {
     const db = createDuplicateDbMock();
     const queue = {

@@ -270,9 +270,27 @@ export async function upsertGitHubUser(input: {
 
   await db.installation?.updateMany({
     where: {
-      accountLogin: input.profile.login,
-      accountType: "User",
-      userId: null
+      userId: null,
+      OR: [
+        {
+          accountLogin: input.profile.login,
+          OR: [
+            {
+              accountType: "User"
+            },
+            {
+              accountType: null
+            }
+          ]
+        },
+        {
+          repositories: {
+            some: {
+              owner: input.profile.login
+            }
+          }
+        }
+      ]
     },
     data: {
       userId: user.id

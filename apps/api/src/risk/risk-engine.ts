@@ -128,6 +128,44 @@ function createTaggedFileFinding(input: {
   });
 }
 
+function createApiRouteFinding(fileChanges: ParsedFileChange[]) {
+  const apiRouteChanges = fileChanges.filter((change) =>
+    hasTag(change, "api-route")
+  );
+
+  if (apiRouteChanges.length === 0) {
+    return undefined;
+  }
+
+  const hasSensitiveApiRouteChange = apiRouteChanges.some((change) =>
+    change.riskTags.some((tag) => ["auth", "payment", "security"].includes(tag))
+  );
+  const hasLargeApiRouteChange = apiRouteChanges.some(
+    (change) => change.totalChanges >= 100
+  );
+  const points =
+    hasSensitiveApiRouteChange || hasLargeApiRouteChange
+      ? 10
+      : apiRouteChanges.length > 1
+        ? 9
+        : 8;
+
+  return createFinding({
+    code: "API_ROUTE_CHANGED",
+    severity: RiskFindingSeverity.MEDIUM,
+    points,
+    message: "Public API route files were changed.",
+    metadata: {
+      fileCount: apiRouteChanges.length,
+      paths: apiRouteChanges
+        .map((change) => change.path)
+        .sort()
+        .slice(0, maxMetadataPaths),
+      calibrated: true
+    }
+  });
+}
+
 function getAddedPatchText(change: ParsedFileChange) {
   return (
     change.patch
@@ -201,6 +239,40 @@ function findApiResponseContractChangePaths(fileChanges: ParsedFileChange[]) {
 
     return explicitBreakingChange || (removedJsonResponse && addedJsonObjectResponse);
   });
+}
+
+function calculateMissingTestPoints(input: {
+  behaviorSensitiveProductionPaths: string[];
+  fileChanges: ParsedFileChange[];
+  metrics: RiskScoreMetrics;
+}) {
+  const sensitiveBehaviorChange = input.fileChanges.some(
+    (change) =>
+      !change.isTestFile &&
+      change.riskTags.some((tag) =>
+        ["auth", "payment", "security", "migration"].includes(tag)
+      )
+  );
+
+  if (sensitiveBehaviorChange) {
+    return 10;
+  }
+
+  if (
+    input.behaviorSensitiveProductionPaths.length >= 3 ||
+    input.metrics.totalLineChanges >= 150
+  ) {
+    return 8;
+  }
+
+  if (
+    input.behaviorSensitiveProductionPaths.length >= 2 ||
+    input.metrics.totalLineChanges >= 50
+  ) {
+    return 6;
+  }
+
+  return 4;
 }
 
 export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
@@ -291,14 +363,7 @@ export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
       points: 15,
       message: "Package or dependency files were changed."
     }),
-    createTaggedFileFinding({
-      fileChanges,
-      tag: "api-route",
-      code: "API_ROUTE_CHANGED",
-      severity: RiskFindingSeverity.MEDIUM,
-      points: 12,
-      message: "Public API route files were changed."
-    }),
+    createApiRouteFinding(fileChanges),
     createTaggedFileFinding({
       fileChanges,
       tag: "security",
@@ -393,17 +458,24 @@ export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
     );
 
     if (behaviorSensitiveProductionPaths.length > 0) {
+      const points = calculateMissingTestPoints({
+        behaviorSensitiveProductionPaths,
+        fileChanges,
+        metrics
+      });
+
       findings.push(
         createFinding({
           code: "NO_TESTS_CHANGED",
           severity: RiskFindingSeverity.MEDIUM,
-          points: 10,
+          points,
           message:
             "No test files were updated for behavior-sensitive production changes.",
           metadata: {
             productionFileCount: metrics.productionFileCount,
             paths: behaviorSensitiveProductionPaths.slice(0, maxMetadataPaths),
-            reviewedProductionPaths: productionPaths.slice(0, maxMetadataPaths)
+            reviewedProductionPaths: productionPaths.slice(0, maxMetadataPaths),
+            calibrated: true
           }
         })
       );
