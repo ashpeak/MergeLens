@@ -145,14 +145,6 @@ function createDashboardDbMock() {
                 points: 25
               }
             }
-          ],
-          testRecommendations: [
-            {
-              id: "test-recommendation-uuid",
-              testPath: "payment.routes.test.ts",
-              reason: "Payment route changed.",
-              confidence: "HIGH"
-            }
           ]
         })
       )
@@ -234,12 +226,7 @@ describe("dashboard service", () => {
           severity: "HIGH"
         }
       ],
-      testRecommendations: [
-        {
-          testPath: "payment.routes.test.ts",
-          confidence: "HIGH"
-        }
-      ]
+      testRecommendations: []
     });
   });
 

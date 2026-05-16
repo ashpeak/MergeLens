@@ -30,7 +30,7 @@ export const defaultPrAnalysisJobOptions = {
     type: "exponential",
     delay: 5000
   },
-  removeOnComplete: true,
+  removeOnComplete: { count: 200 },
   removeOnFail: false
 } satisfies JobsOptions;
 

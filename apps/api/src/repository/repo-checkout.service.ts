@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -31,7 +31,7 @@ export function getDefaultRepoWorkspaceRoot() {
 
 async function pathExists(inputPath: string) {
   try {
-    await readFile(inputPath);
+    await access(inputPath);
     return true;
   } catch {
     return false;
@@ -125,4 +125,62 @@ export async function checkoutGitHubRepository({
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+const defaultCheckoutMaxAgeMs = 24 * 60 * 60 * 1000;
+
+export async function cleanupOldCheckouts(input?: {
+  workspaceRoot?: string;
+  maxAgeMs?: number;
+}) {
+  const workspaceRoot = path.resolve(
+    input?.workspaceRoot ?? getDefaultRepoWorkspaceRoot()
+  );
+  const maxAgeMs = input?.maxAgeMs ?? defaultCheckoutMaxAgeMs;
+  const cutoff = Date.now() - maxAgeMs;
+  let removedCount = 0;
+
+  try {
+    const ownerDirs = await readdir(workspaceRoot);
+
+    for (const ownerDir of ownerDirs) {
+      const ownerPath = path.join(workspaceRoot, ownerDir);
+      const ownerStat = await stat(ownerPath).catch(() => undefined);
+
+      if (!ownerStat?.isDirectory()) {
+        continue;
+      }
+
+      const repoDirs = await readdir(ownerPath);
+
+      for (const repoDir of repoDirs) {
+        const repoPath = path.join(ownerPath, repoDir);
+        const repoStat = await stat(repoPath).catch(() => undefined);
+
+        if (!repoStat?.isDirectory()) {
+          continue;
+        }
+
+        const shaDirs = await readdir(repoPath);
+
+        for (const shaDir of shaDirs) {
+          const shaPath = path.join(repoPath, shaDir);
+          const shaStat = await stat(shaPath).catch(() => undefined);
+
+          if (!shaStat?.isDirectory()) {
+            continue;
+          }
+
+          if (shaStat.mtimeMs < cutoff) {
+            await rm(shaPath, { recursive: true, force: true });
+            removedCount += 1;
+          }
+        }
+      }
+    }
+  } catch {
+    // Workspace root may not exist yet
+  }
+
+  return { removedCount };
 }

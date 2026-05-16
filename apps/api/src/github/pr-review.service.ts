@@ -1,4 +1,5 @@
 import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
+import { fetchWithRateLimitRetry } from "./rate-limit.js";
 
 export const REVIEWFORGE_INLINE_MARKER_PREFIX = "<!-- reviewforge:inline";
 
@@ -172,7 +173,7 @@ export class GitHubRestPullRequestReviewClient
     body: string;
     comments: GitHubPullRequestReviewCommentInput[];
   }) {
-    const response = await this.fetchImpl(
+    const response = await fetchWithRateLimitRetry(
       `${this.apiBaseUrl}/repos/${input.owner}/${input.repo}/pulls/${input.pullRequestNumber}/reviews`,
       {
         method: "POST",
@@ -189,7 +190,8 @@ export class GitHubRestPullRequestReviewClient
           body: input.body,
           comments: input.comments
         })
-      }
+      },
+      this.fetchImpl
     );
 
     if (!response.ok) {

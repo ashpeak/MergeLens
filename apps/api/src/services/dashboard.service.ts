@@ -414,19 +414,6 @@ function mapRiskFinding(finding: {
   };
 }
 
-function mapTestRecommendation(recommendation: {
-  id: string;
-  testPath: string;
-  reason: string;
-  confidence: string;
-}): DashboardTestRecommendationDto {
-  return {
-    id: recommendation.id,
-    testPath: recommendation.testPath,
-    reason: recommendation.reason,
-    confidence: recommendation.confidence
-  };
-}
 
 export async function getDashboardAnalysisDetail(
   analysisId: string,
@@ -454,11 +441,6 @@ export async function getDashboardAnalysisDetail(
         orderBy: {
           createdAt: "asc"
         }
-      },
-      testRecommendations: {
-        orderBy: {
-          createdAt: "asc"
-        }
       }
     }
   });
@@ -477,7 +459,7 @@ export async function getDashboardAnalysisDetail(
     failedAt: toIso(analysis.failedAt),
     fileChanges: analysis.fileChanges.map(mapFileChange),
     riskFindings: analysis.riskFindings.map(mapRiskFinding),
-    testRecommendations: analysis.testRecommendations.map(mapTestRecommendation)
+    testRecommendations: []
   };
 }
 

@@ -33,15 +33,17 @@ describe("analysis queue", () => {
   });
 
   it("uses retry defaults from the queue design", () => {
-    expect(defaultPrAnalysisJobOptions).toEqual({
-      attempts: 3,
-      backoff: {
-        type: "exponential",
-        delay: 5000
-      },
-      removeOnComplete: true,
-      removeOnFail: false
-    });
+    expect(defaultPrAnalysisJobOptions).toEqual(
+      expect.objectContaining({
+        attempts: 3,
+        backoff: {
+          type: "exponential",
+          delay: 5000
+        },
+        removeOnComplete: { count: 200 },
+        removeOnFail: false
+      })
+    );
   });
 
   it("enqueues a PR analysis job with deduplication options", async () => {

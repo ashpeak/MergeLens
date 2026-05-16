@@ -213,20 +213,7 @@ export const demoAnalysisDetail: DashboardAnalysisDetailDto = {
       }
     }
   ],
-  testRecommendations: [
-    {
-      id: "demo-test-1",
-      testPath: "payment.routes.test.ts",
-      reason: "API route behavior changed.",
-      confidence: "HIGH"
-    },
-    {
-      id: "demo-test-2",
-      testPath: "checkout-flow.e2e.ts",
-      reason: "Checkout payment flow changed.",
-      confidence: "MEDIUM"
-    }
-  ]
+  testRecommendations: []
 };
 
 export function getDemoDashboardHome() {

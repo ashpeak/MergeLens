@@ -119,7 +119,7 @@ function createTaggedFileFinding(input: {
   return createFinding({
     code: input.code,
     severity: input.severity,
-    points: input.points,
+    points: Math.round(input.points * (1 + Math.log2(paths.length))),
     message: input.message,
     metadata: {
       fileCount: paths.length,

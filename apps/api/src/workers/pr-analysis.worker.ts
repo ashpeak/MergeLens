@@ -13,6 +13,7 @@ import {
   PR_ANALYSIS_QUEUE_NAME,
   type PrAnalysisJobPayload
 } from "../queues/analysis.types.js";
+import { cleanupOldCheckouts } from "../repository/repo-checkout.service.js";
 import type { ProcessPrAnalysisJobResult } from "../services/analysis.service.js";
 
 export type PrAnalysisWorker = Worker<
@@ -121,6 +122,18 @@ if (isDirectlyExecuted()) {
 
   registerPrAnalysisWorkerLogging(worker);
   registerPrAnalysisWorkerShutdown(worker);
+
+  cleanupOldCheckouts()
+    .then(({ removedCount }) => {
+      if (removedCount > 0) {
+        console.info("Cleaned up old checkout directories", { removedCount });
+      }
+    })
+    .catch((error) => {
+      console.warn("Checkout cleanup failed", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    });
 
   console.info("PR analysis worker started", {
     queue: PR_ANALYSIS_QUEUE_NAME,

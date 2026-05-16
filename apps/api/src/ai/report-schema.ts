@@ -37,6 +37,20 @@ export function toReportRiskLevel(level: RiskLevel): ReviewForgeReportRiskLevel 
   }
 }
 
+export function fromReportRiskLevel(level: string): RiskLevel {
+  switch (level) {
+    case "Critical":
+      return RiskLevel.CRITICAL;
+    case "High":
+      return RiskLevel.HIGH;
+    case "Medium":
+      return RiskLevel.MEDIUM;
+    case "Low":
+    default:
+      return RiskLevel.LOW;
+  }
+}
+
 export function validateReviewForgeReport(
   report: unknown
 ): ReviewForgeReport {

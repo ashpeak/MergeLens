@@ -1,6 +1,7 @@
 import type { RiskLevel } from "../generated/prisma/enums.js";
 import type { ReviewForgeReport } from "../ai/report-schema.js";
 import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
+import { fetchWithRateLimitRetry } from "./rate-limit.js";
 
 export const REVIEWFORGE_COMMENT_MARKER_PREFIX = "<!-- reviewforge:report";
 
@@ -281,17 +282,21 @@ export class GitHubRestIssueCommentClient implements GitHubIssueCommentClient {
     path: string;
     body?: unknown;
   }) {
-    const response = await this.fetchImpl(`${this.apiBaseUrl}${input.path}`, {
-      method: input.method,
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${this.options.token}`,
-        "content-type": "application/json",
-        "user-agent": this.userAgent,
-        "x-github-api-version": "2022-11-28"
+    const response = await fetchWithRateLimitRetry(
+      `${this.apiBaseUrl}${input.path}`,
+      {
+        method: input.method,
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${this.options.token}`,
+          "content-type": "application/json",
+          "user-agent": this.userAgent,
+          "x-github-api-version": "2022-11-28"
+        },
+        body: input.body === undefined ? undefined : JSON.stringify(input.body)
       },
-      body: input.body === undefined ? undefined : JSON.stringify(input.body)
-    });
+      this.fetchImpl
+    );
 
     if (!response.ok) {
       const responseBody = await response.text();

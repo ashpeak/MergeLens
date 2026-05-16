@@ -124,23 +124,28 @@ function detectSecretExposure(
     const endpoint = findAstEndpointForLine(astReviewContext, change.path, line.line);
 
     if (/\b(process\.env|import\.meta\.env)\b/.test(text)) {
-      findings.push(
-        createFinding({
-          code: "SECRET_EXPOSURE",
-          severity: "critical",
-          category: "security",
-          title: "Endpoint exposes environment values",
-          description: endpoint
-            ? `${endpoint.method} ${endpoint.route} appears to include environment values in a response.`
-            : "Changed code appears to include environment values in a response or returned object.",
-          path: change.path,
-          line: line.line,
-          evidence: evidence(line),
-          recommendation:
-            "Do not return environment objects or secrets from request handlers. Return an explicit allowlist of non-sensitive fields.",
-          confidence: 0.95
-        })
-      );
+      const isInResponseExpression =
+        /\b(res|reply|response)\.(json|send)\b/.test(change.patch ?? text);
+
+      if (isInResponseExpression || endpoint) {
+        findings.push(
+          createFinding({
+            code: "SECRET_EXPOSURE",
+            severity: "critical",
+            category: "security",
+            title: "Endpoint exposes environment values",
+            description: endpoint
+              ? `${endpoint.method} ${endpoint.route} appears to include environment values in a response.`
+              : "Changed code appears to include environment values in a response or returned object.",
+            path: change.path,
+            line: line.line,
+            evidence: evidence(line),
+            recommendation:
+              "Do not return environment objects or secrets from request handlers. Return an explicit allowlist of non-sensitive fields.",
+            confidence: isInResponseExpression ? 0.95 : 0.8
+          })
+        );
+      }
     }
 
     if (/\b(postgresql|mysql|mongodb|redis):\/\/[^@\s]+:[^@\s]+@/i.test(text)) {

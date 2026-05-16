@@ -147,17 +147,31 @@ export function parseChangedNewLines(patch: string | undefined) {
   return changedLines;
 }
 
-function rangeIntersectsLines(
+function toSortedArray(changedLines: Set<number>) {
+  return [...changedLines].sort((a, b) => a - b);
+}
+
+function rangeIntersectsSortedLines(
   startLine: number,
   endLine: number,
-  changedLines: Set<number>
+  sortedLines: number[]
 ) {
-  if (changedLines.size === 0) {
+  if (sortedLines.length === 0) {
     return false;
   }
 
-  for (const changedLine of changedLines) {
-    if (changedLine >= startLine && changedLine <= endLine) {
+  let low = 0;
+  let high = sortedLines.length - 1;
+
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const value = sortedLines[mid]!;
+
+    if (value < startLine) {
+      low = mid + 1;
+    } else if (value > endLine) {
+      high = mid - 1;
+    } else {
       return true;
     }
   }
@@ -178,7 +192,7 @@ function getNameFromNode(source: string, node: Parser.SyntaxNode) {
 function extractVariableSymbols(
   source: string,
   node: Parser.SyntaxNode,
-  changedLines: Set<number>
+  sortedChangedLines: number[]
 ) {
   const symbols: AstSymbolContext[] = [];
 
@@ -203,7 +217,7 @@ function extractVariableSymbols(
       kind: "variable",
       startLine: lineNumber(child),
       endLine: endLineNumber(child),
-      changed: rangeIntersectsLines(lineNumber(child), endLineNumber(child), changedLines)
+      changed: rangeIntersectsSortedLines(lineNumber(child), endLineNumber(child), sortedChangedLines)
     });
   });
 
@@ -231,14 +245,14 @@ function extractImports(source: string, rootNode: Parser.SyntaxNode) {
 function extractSymbols(
   source: string,
   rootNode: Parser.SyntaxNode,
-  changedLines: Set<number>
+  sortedChangedLines: number[]
 ) {
   const symbols: AstSymbolContext[] = [];
 
   walk(rootNode, (node) => {
     const startLine = lineNumber(node);
     const endLine = endLineNumber(node);
-    const changed = rangeIntersectsLines(startLine, endLine, changedLines);
+    const changed = rangeIntersectsSortedLines(startLine, endLine, sortedChangedLines);
 
     if (node.type === "function_declaration") {
       const name = getNameFromNode(source, node);
@@ -265,14 +279,34 @@ function extractSymbols(
     }
   });
 
-  symbols.push(...extractVariableSymbols(source, rootNode, changedLines));
+  symbols.push(...extractVariableSymbols(source, rootNode, sortedChangedLines));
 
   return symbols
     .sort((left, right) => Number(right.changed) - Number(left.changed) || left.startLine - right.startLine)
     .slice(0, maxSymbolsPerFile);
 }
 
-function extractApiEndpoints(source: string, changedLines: Set<number>) {
+function sortedLinesHas(sortedLines: number[], value: number) {
+  let low = 0;
+  let high = sortedLines.length - 1;
+
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const midValue = sortedLines[mid]!;
+
+    if (midValue < value) {
+      low = mid + 1;
+    } else if (midValue > value) {
+      high = mid - 1;
+    } else {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function extractApiEndpoints(source: string, sortedChangedLines: number[]) {
   const endpoints: AstApiEndpointContext[] = [];
   const endpointPattern =
     /\b(?:app|router|server)\.(get|post|put|patch|delete|options|head)\s*\(\s*["'`]([^"'`]+)["'`]/g;
@@ -288,7 +322,7 @@ function extractApiEndpoints(source: string, changedLines: Set<number>) {
       method: match[1].toUpperCase(),
       route: match[2],
       startLine,
-      changed: changedLines.size === 0 ? false : changedLines.has(startLine)
+      changed: sortedChangedLines.length === 0 ? false : sortedLinesHas(sortedChangedLines, startLine)
     });
   }
 
@@ -326,11 +360,12 @@ export async function buildAstReviewContext(input: {
     try {
       const source = await readFile(absolutePath, "utf8");
       const changedLines = parseChangedNewLines(change.patch);
+      const sortedChangedLines = toSortedArray(changedLines);
       const parser = getParser(language);
       const tree = parser.parse(source);
       const imports = extractImports(source, tree.rootNode);
-      const symbols = extractSymbols(source, tree.rootNode, changedLines);
-      const apiEndpoints = extractApiEndpoints(source, changedLines);
+      const symbols = extractSymbols(source, tree.rootNode, sortedChangedLines);
+      const apiEndpoints = extractApiEndpoints(source, sortedChangedLines);
 
       files.push({
         path: change.path,

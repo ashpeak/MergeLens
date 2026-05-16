@@ -1,4 +1,5 @@
 import type { GitHubChangedFile } from "../diff/diff-parser.js";
+import { fetchWithRateLimitRetry } from "./rate-limit.js";
 
 export type GitHubClientOptions = {
   token: string;
@@ -39,15 +40,19 @@ export class GitHubClient {
   }
 
   private async request<T>(input: { path: string }) {
-    const response = await this.fetchImpl(`${this.apiBaseUrl}${input.path}`, {
-      method: "GET",
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${this.options.token}`,
-        "user-agent": "ReviewForge",
-        "x-github-api-version": "2022-11-28"
-      }
-    });
+    const response = await fetchWithRateLimitRetry(
+      `${this.apiBaseUrl}${input.path}`,
+      {
+        method: "GET",
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${this.options.token}`,
+          "user-agent": "ReviewForge",
+          "x-github-api-version": "2022-11-28"
+        }
+      },
+      this.fetchImpl
+    );
 
     if (!response.ok) {
       throw new Error(

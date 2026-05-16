@@ -5,7 +5,7 @@ import { createInstallationAccessToken } from "../github/github-app-auth.js";
 import { GitHubClient } from "../github/github-client.js";
 import {
   GitHubRestIssueCommentClient,
-  postReviewForgeComment
+  postOrUpdateReviewForgeComment
 } from "../github/pr-comment.service.js";
 import {
   GitHubRestPullRequestReviewClient,
@@ -58,13 +58,18 @@ export function suggestTestsFromChangedFiles(
 }
 
 export async function executeGitHubPrAnalysis(
-  context: AnalysisExecutionContext
+  context: AnalysisExecutionContext,
+  installationToken?: string
 ): Promise<CompletedAnalysisResult> {
-  const installationToken = await createInstallationAccessToken({
-    installationId: context.payload.installationId
-  });
+  const token =
+    installationToken ??
+    (
+      await createInstallationAccessToken({
+        installationId: context.payload.installationId
+      })
+    ).token;
   const githubClient = new GitHubClient({
-    token: installationToken.token
+    token
   });
   const changedFiles = await githubClient.listPullRequestFiles({
     owner: context.payload.owner,
@@ -76,7 +81,7 @@ export async function executeGitHubPrAnalysis(
     owner: context.payload.owner,
     repo: context.payload.repo,
     headSha: context.payload.headSha,
-    token: installationToken.token
+    token
   })
     .then((checkout) =>
       buildAstReviewContext({
@@ -107,19 +112,24 @@ export async function executeGitHubPrAnalysis(
 }
 
 export async function createGitHubPrCommentPoster(
-  installationId: number
+  installationId: number,
+  existingToken?: string
 ): Promise<GitHubPrCommentPoster> {
   return async (input) => {
-    const installationToken = await createInstallationAccessToken({
-      installationId
-    });
+    const token =
+      existingToken ??
+      (
+        await createInstallationAccessToken({
+          installationId
+        })
+      ).token;
     const client = new GitHubRestIssueCommentClient({
-      token: installationToken.token
+      token
     });
     const reviewClient = new GitHubRestPullRequestReviewClient({
-      token: installationToken.token
+      token
     });
-    const summaryComment = await postReviewForgeComment({
+    const summaryComment = await postOrUpdateReviewForgeComment({
       ...input,
       client
     });

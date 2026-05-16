@@ -179,12 +179,39 @@ describe("LLM client abstraction", () => {
     );
   });
 
-  it("falls back when a Vertex AI specialist pass is malformed", async () => {
-    const generateContent = vi.fn().mockResolvedValueOnce({
-      text: JSON.stringify({
-        summary: "Invalid pass without required fields."
+  it("gracefully skips malformed specialist passes and still generates a report", async () => {
+    const validPassResponse = {
+      summary: "No evidence-backed issue found.",
+      findings: [],
+      confidence: "high",
+      recommendation: "Proceed with normal review."
+    };
+    const generateContent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          summary: "Invalid pass without required fields."
+        })
       })
-    });
+      .mockResolvedValueOnce({
+        text: JSON.stringify(validPassResponse)
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify(validPassResponse)
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          summary: "Vertex generated summary.",
+          riskLevel: "High",
+          mainRisks: ["Payment-related files were changed."],
+          affectedModules: ["routes"],
+          suggestedTests: ["payment.routes.test.ts"],
+          reviewerChecklist: ["Review payment route behavior."],
+          possibleBreakingChanges: ["Checkout payments may fail."],
+          suggestedImprovements: ["Add regression tests."],
+          finalRecommendation: "Review carefully before merge."
+        })
+      });
     const provider = new VertexAiLlmProvider({
       projectId: "reviewforge-project",
       location: "global",
@@ -200,14 +227,14 @@ describe("LLM client abstraction", () => {
 
     expect(result).toMatchObject({
       provider: "vertex",
-      isFallback: true,
+      isFallback: false,
       report: {
-        riskLevel: "High",
-        mainRisks: ["Payment-related files were changed."]
+        summary: "Vertex generated summary.",
+        riskLevel: "High"
       }
     });
-    expect(result.errorMessage).toContain("findings");
-    expect(generateContent).toHaveBeenCalledTimes(1);
+    expect(result.specialistReviewPasses).toHaveLength(2);
+    expect(generateContent).toHaveBeenCalledTimes(4);
   });
 });
 

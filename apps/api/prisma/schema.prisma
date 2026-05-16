@@ -45,13 +45,7 @@ enum RiskFindingSeverity {
   @@map("risk_finding_severity")
 }
 
-enum TestConfidence {
-  LOW    @map("low")
-  MEDIUM @map("medium")
-  HIGH   @map("high")
 
-  @@map("test_confidence")
-}
 
 model User {
   id            String         @id @default(uuid()) @db.Uuid
@@ -185,7 +179,6 @@ model AnalysisRun {
   pullRequest         PullRequest          @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
   fileChanges         FileChange[]
   riskFindings        RiskFinding[]
-  testRecommendations TestRecommendation[]
 
   @@unique([pullRequestId, headSha])
   @@index([pullRequestId])
@@ -235,17 +228,3 @@ model RiskFinding {
   @@map("risk_findings")
 }
 
-model TestRecommendation {
-  id            String         @id @default(uuid()) @db.Uuid
-  analysisRunId String         @map("analysis_run_id") @db.Uuid
-  testPath      String         @map("test_path")
-  reason        String
-  confidence    TestConfidence
-  createdAt     DateTime       @default(now()) @map("created_at")
-  analysisRun   AnalysisRun    @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
-
-  @@index([analysisRunId])
-  @@index([testPath])
-  @@index([confidence])
-  @@map("test_recommendations")
-}

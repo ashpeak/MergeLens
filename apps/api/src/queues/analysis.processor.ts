@@ -8,6 +8,7 @@ import {
   processPrAnalysisJob,
   type ProcessPrAnalysisJobResult
 } from "../services/analysis.service.js";
+import { createInstallationAccessToken } from "../github/github-app-auth.js";
 import {
   createGitHubPrCommentPoster,
   executeGitHubPrAnalysis
@@ -20,9 +21,17 @@ export type PrAnalysisQueueJob = Job<
 >;
 
 export async function processPrAnalysisQueueJob(job: PrAnalysisQueueJob) {
+  const installationToken = await createInstallationAccessToken({
+    installationId: job.data.installationId
+  });
+
   return processPrAnalysisJob({
     payload: job.data,
-    executor: executeGitHubPrAnalysis,
-    commentPoster: await createGitHubPrCommentPoster(job.data.installationId)
+    executor: (context) =>
+      executeGitHubPrAnalysis(context, installationToken.token),
+    commentPoster: await createGitHubPrCommentPoster(
+      job.data.installationId,
+      installationToken.token
+    )
   });
 }

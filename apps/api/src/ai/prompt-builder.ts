@@ -221,7 +221,7 @@ export function buildReportPrompt(input: ReportGenerationInput) {
         "Treat generic risk reasons such as API_ROUTE_CHANGED, SECURITY_CHANGED, and NO_TESTS_CHANGED as review scope, not as proof of a defect.",
         "Prioritize concrete code risks over generic advice about adding tests."
       ].join(" "),
-    user: JSON.stringify(input, null, 2)
+    user: JSON.stringify(input)
   };
 }
 
@@ -247,31 +247,27 @@ export function buildSpecialistReviewPrompt(
       "If there is no evidence for this pass, return an empty findings array and say no evidence-backed issue was found.",
       "Do not invent vulnerabilities, breaking changes, or missing tests."
     ].join(" "),
-    user: JSON.stringify(
-      {
-        pass,
-        repository: input.repository,
-        pullRequest: input.pullRequest,
-        changeSummary: input.changeSummary,
-        risk: input.risk,
-        affectedModules: input.affectedModules,
-        suggestedTests: input.suggestedTests,
-        evidenceFindings: input.evidenceFindings.filter((finding) => {
-          if (pass === "security") {
-            return finding.category === "security";
-          }
+    user: JSON.stringify({
+      pass,
+      repository: input.repository,
+      pullRequest: input.pullRequest,
+      changeSummary: input.changeSummary,
+      risk: input.risk,
+      affectedModules: input.affectedModules,
+      suggestedTests: input.suggestedTests,
+      evidenceFindings: input.evidenceFindings.filter((finding) => {
+        if (pass === "security") {
+          return finding.category === "security";
+        }
 
-          if (pass === "correctness") {
-            return finding.category === "correctness";
-          }
+        if (pass === "correctness") {
+          return finding.category === "correctness";
+        }
 
-          return finding.category === "api-contract";
-        }),
-        astReviewContext: input.astReviewContext,
-        selectedDiffSnippets: input.selectedDiffSnippets
-      },
-      null,
-      2
-    )
+        return finding.category === "api-contract";
+      }),
+      astReviewContext: input.astReviewContext,
+      selectedDiffSnippets: input.selectedDiffSnippets
+    })
   };
 }

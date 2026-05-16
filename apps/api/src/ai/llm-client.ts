@@ -12,6 +12,7 @@ import {
 } from "./prompt-builder.js";
 import {
   createFallbackReport,
+  fromReportRiskLevel,
   validateReviewForgeReport,
   type ReviewForgeReport
 } from "./report-schema.js";
@@ -58,18 +59,18 @@ type GoogleGenAiClient = {
   };
 };
 
-function toDatabaseRiskLevel(level: string): RiskLevel {
-  switch (level) {
-    case "Critical":
-      return RiskLevel.CRITICAL;
-    case "High":
-      return RiskLevel.HIGH;
-    case "Medium":
-      return RiskLevel.MEDIUM;
-    case "Low":
-    default:
-      return RiskLevel.LOW;
-  }
+const llmCallTimeoutMs = 90_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      setTimeout(
+        () => reject(new Error(`LLM call timed out after ${timeoutMs}ms: ${label}`)),
+        timeoutMs
+      );
+    })
+  ]);
 }
 
 export class MockLlmProvider implements LlmProvider {
@@ -263,15 +264,19 @@ export class VertexAiLlmProvider implements LlmProvider {
     const config = this.getConfig();
     const prompt = buildReportPrompt(input);
     const client = this.getClient(config);
-    const response = await client.models.generateContent({
-      model: config.model,
-      contents: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`,
-      config: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-        responseJsonSchema: reviewForgeReportJsonSchema
-      }
-    });
+    const response = await withTimeout(
+      client.models.generateContent({
+        model: config.model,
+        contents: `${prompt.system}\n\nReturn only valid JSON matching the ReviewForgeReport schema.\n\n${prompt.user}`,
+        config: {
+          temperature: 0.2,
+          responseMimeType: "application/json",
+          responseJsonSchema: reviewForgeReportJsonSchema
+        }
+      }),
+      llmCallTimeoutMs,
+      "generateReport"
+    );
     const text = response.text;
 
     if (!text) {
@@ -338,33 +343,50 @@ export class VertexAiLlmProvider implements LlmProvider {
   private async generateSpecialistReviewPasses(input: ReportGenerationInput) {
     const config = this.getConfig();
     const client = this.getClient(config);
+
+    const settledResults = await Promise.allSettled(
+      specialistReviewPasses.map(async (pass) => {
+        const prompt = buildSpecialistReviewPrompt(input, pass);
+        const response = await withTimeout(
+          client.models.generateContent({
+            model: config.model,
+            contents: `${prompt.system}\n\nReturn only valid JSON matching the specialist review pass schema.\n\n${prompt.user}`,
+            config: {
+              temperature: 0.1,
+              responseMimeType: "application/json",
+              responseJsonSchema: specialistReviewPassJsonSchema
+            }
+          }),
+          llmCallTimeoutMs,
+          `specialist-${pass}`
+        );
+        const text = response.text;
+
+        if (!text) {
+          throw new Error(`Google Gen AI ${pass} pass did not include text.`);
+        }
+
+        const parsedPass = specialistReviewPassSchema.parse(
+          extractJsonFromText(text)
+        );
+
+        return {
+          pass,
+          ...parsedPass
+        } satisfies SpecialistReviewPass;
+      })
+    );
+
     const results: SpecialistReviewPass[] = [];
 
-    for (const pass of specialistReviewPasses) {
-      const prompt = buildSpecialistReviewPrompt(input, pass);
-      const response = await client.models.generateContent({
-        model: config.model,
-        contents: `${prompt.system}\n\nReturn only valid JSON matching the specialist review pass schema.\n\n${prompt.user}`,
-        config: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-          responseJsonSchema: specialistReviewPassJsonSchema
-        }
-      });
-      const text = response.text;
-
-      if (!text) {
-        throw new Error(`Google Gen AI ${pass} pass did not include text.`);
+    for (const settled of settledResults) {
+      if (settled.status === "fulfilled") {
+        results.push(settled.value);
+      } else {
+        console.warn("Specialist review pass failed", {
+          error: settled.reason instanceof Error ? settled.reason.message : String(settled.reason)
+        });
       }
-
-      const parsedPass = specialistReviewPassSchema.parse(
-        extractJsonFromText(text)
-      );
-
-      results.push({
-        pass,
-        ...parsedPass
-      });
     }
 
     return results;
@@ -413,7 +435,7 @@ export async function generateReviewForgeReport(
     return {
       provider: provider.name,
       report: createFallbackReport({
-        riskLevel: toDatabaseRiskLevel(input.risk.level),
+        riskLevel: fromReportRiskLevel(input.risk.level),
         riskReasons: input.risk.reasons,
         affectedModules: input.affectedModules,
         suggestedTests: input.suggestedTests,
