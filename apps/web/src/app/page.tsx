@@ -49,52 +49,22 @@ export default async function DashboardPage() {
 
 function AuthRequired() {
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">Authentication required</p>
-          <h1>Sign in to view ReviewForge</h1>
+    <main className="login-shell">
+      <div className="login-card glass-panel">
+        <div className="login-header">
+          <div className="logo-glow"></div>
+          <h1>ReviewForge</h1>
+          <p className="subtitle">Sign in to view your dashboard</p>
         </div>
-        <div className="topbar-actions">
-          <Link className="icon-button" href="/demo">
-            View demo
+        <div className="action-buttons">
+          <Link href="/login" className="btn-primary login-btn">
+            Continue with GitHub
+          </Link>
+          <Link href="/demo" className="btn-secondary login-btn">
+            View Demo
           </Link>
         </div>
-      </header>
-
-      <section className="setup-grid">
-        <div className="panel wide">
-          <div className="panel-header">
-            <div>
-              <h2>Dashboard data is user-scoped</h2>
-              <p>
-                Real repositories, pull requests, and analysis reports are only
-                returned for the authenticated GitHub user and their linked
-                installations.
-              </p>
-            </div>
-          </div>
-          <div className="setup-copy">
-            <Link className="primary-link" href="/login">
-              Continue with GitHub
-            </Link>
-          </div>
-        </div>
-
-        <aside className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Demo remains public</h2>
-              <p>Use demo mode without signing in.</p>
-            </div>
-          </div>
-          <div className="setup-copy">
-            <Link className="primary-link secondary" href="/demo">
-              Open demo
-            </Link>
-          </div>
-        </aside>
-      </section>
+      </div>
     </main>
   );
 }
@@ -180,7 +150,7 @@ export function DashboardContent({
                   <tr key={repository.id}>
                     <td>
                       <strong>{repository.fullName}</strong>
-                      <span>{repository.defaultBranch ?? "No default branch"}</span>
+                      <span> {repository.defaultBranch ?? "No default branch"}</span>
                     </td>
                     <td>{repository.pullRequestCount}</td>
                     <td>
@@ -291,95 +261,29 @@ export function DashboardContent({
 
 function SetupRequired({ apiUnavailable = false }: { apiUnavailable?: boolean }) {
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">
-            {apiUnavailable ? "API unavailable" : "Setup required"}
-          </p>
-          <h1>
+    <main className="login-shell">
+      <div className="login-card glass-panel">
+        <div className="login-header">
+          <div className="logo-glow"></div>
+          <h1>{apiUnavailable ? "API Unavailable" : "Setup Required"}</h1>
+          <p className="subtitle">
             {apiUnavailable
-              ? "Start the ReviewForge API"
-              : "Connect ReviewForge to GitHub"}
-          </h1>
+              ? "Start the API and Worker processes to continue."
+              : "Install the GitHub App to start analyzing PRs."}
+          </p>
         </div>
-        <div className="topbar-actions">
-          <Link className="icon-button" href="/demo">
-            View demo
-          </Link>
-        </div>
-      </header>
-
-      <section className="setup-grid">
-        <div className="panel wide">
-          <div className="panel-header">
-            <div>
-              <h2>No repositories are connected yet</h2>
-              <p>
-                {apiUnavailable
-                  ? "The dashboard could not reach the API server. Start the API and worker processes before expecting live repository data."
-                  : "The main dashboard now shows real database-backed analysis only. Create and install a GitHub App, then open or update a pull request to trigger analysis."}
-              </p>
-            </div>
-          </div>
-          <div className="setup-steps">
-            <SetupStep
-              icon={<Code2 size={20} />}
-              title="Create a GitHub App"
-              detail="Set webhook URL to /api/github/webhooks, subscribe to Pull request events, and grant Pull requests, Contents, Metadata, and Issues permissions."
-            />
-            <SetupStep
-              icon={<KeyRound size={20} />}
-              title="Configure credentials"
-              detail="Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, GOOGLE_CLOUD_PROJECT, and authenticate locally with gcloud Application Default Credentials."
-            />
-            <SetupStep
-              icon={<GitPullRequest size={20} />}
-              title="Trigger a real PR event"
-              detail="Install the GitHub App on a repository and open, reopen, mark ready, or synchronize a pull request."
-            />
-          </div>
-        </div>
-
-        <aside className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Account access</h2>
-              <p>Authentication is not faked.</p>
-            </div>
-          </div>
-          <div className="setup-copy">
-            <p>
-              GitHub OAuth is enabled through the API session flow. Sign in to
-              view repositories linked to your GitHub App installation.
-            </p>
-            <Link className="primary-link" href="/login">
+        <div className="action-buttons">
+          {!apiUnavailable && (
+            <Link href="/login" className="btn-primary login-btn">
               Continue with GitHub
             </Link>
-          </div>
-        </aside>
-      </section>
-    </main>
-  );
-}
-
-function SetupStep({
-  icon,
-  title,
-  detail
-}: {
-  icon: ReactNode;
-  title: string;
-  detail: string;
-}) {
-  return (
-    <article className="setup-step">
-      <div className="metric-icon">{icon}</div>
-      <div>
-        <strong>{title}</strong>
-        <p>{detail}</p>
+          )}
+          <Link href="/demo" className="btn-secondary login-btn">
+            View Demo Dashboard
+          </Link>
+        </div>
       </div>
-    </article>
+    </main>
   );
 }
 
@@ -420,12 +324,12 @@ function StatusPill({
   status
 }: {
   status:
-    | "PENDING"
-    | "RUNNING"
-    | "COMPLETED"
-    | "FAILED"
-    | "COMMENT_FAILED"
-    | "SKIPPED";
+  | "PENDING"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED"
+  | "COMMENT_FAILED"
+  | "SKIPPED";
 }) {
   return (
     <span className={`pill ${statusClassName(status)}`}>{formatStatus(status)}</span>
