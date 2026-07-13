@@ -1,4 +1,4 @@
-# ReviewForge
+# MergeLens
 
 **AI-powered GitHub PR risk analysis and code review intelligence platform.**
 
