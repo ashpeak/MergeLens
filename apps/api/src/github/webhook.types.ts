@@ -47,7 +47,8 @@ export const githubPullRequestWebhookPayloadSchema = z.object({
     state: z.string(),
     draft: z.boolean().optional(),
     created_at: nullableDateString,
-    updated_at: nullableDateString,
+    // PR event ordering requires a reliable source timestamp.
+    updated_at: z.string().datetime(),
     closed_at: nullableDateString,
     merged_at: nullableDateString,
     user: z.object({

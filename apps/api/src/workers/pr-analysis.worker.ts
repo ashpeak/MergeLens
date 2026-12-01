@@ -5,7 +5,8 @@ import { Worker, type Processor, type WorkerOptions } from "bullmq";
 
 import {
   createRedisConnectionOptions,
-  getRedisConnectionOptions
+  getRedisConnectionOptions,
+  startAnalysisOutboxRecovery
 } from "../queues/analysis.queue.js";
 import { processPrAnalysisQueueJob } from "../queues/analysis.processor.js";
 import {
@@ -13,8 +14,9 @@ import {
   PR_ANALYSIS_QUEUE_NAME,
   type PrAnalysisJobPayload
 } from "../queues/analysis.types.js";
-import { cleanupOldCheckouts } from "../repository/repo-checkout.service.js";
 import type { ProcessPrAnalysisJobResult } from "../services/analysis.service.js";
+import { startReviewFeedbackRecovery } from "../services/review-feedback-recovery.js";
+import { startGitHubPublicationRecovery } from "../services/github-publication-recovery.service.js";
 
 export type PrAnalysisWorker = Worker<
   PrAnalysisJobPayload,
@@ -55,7 +57,7 @@ export function registerPrAnalysisWorkerLogging(worker: PrAnalysisWorker) {
     console.info("PR analysis job completed", {
       jobId: job.id,
       deliveryId: job.data.deliveryId,
-      result
+      status: result.status
     });
   });
 
@@ -63,18 +65,23 @@ export function registerPrAnalysisWorkerLogging(worker: PrAnalysisWorker) {
     console.error("PR analysis job failed", {
       jobId: job?.id,
       deliveryId: job?.data.deliveryId,
-      error: error.message
+      error: "analysis_job_failed"
     });
   });
 
   worker.on("error", (error) => {
     console.error("PR analysis worker error", {
-      error: error.message
+      error: "worker_transport_failed"
     });
   });
 }
 
-export function registerPrAnalysisWorkerShutdown(worker: PrAnalysisWorker) {
+export function registerPrAnalysisWorkerShutdown(
+  worker: PrAnalysisWorker,
+  outboxRecovery?: { stop(): Promise<void> },
+  feedbackRecovery?: { stop(): Promise<void> },
+  publicationRecovery?: { stop(): Promise<void> }
+) {
   let isShuttingDown = false;
 
   const shutdown = async (signal: NodeJS.Signals) => {
@@ -86,11 +93,14 @@ export function registerPrAnalysisWorkerShutdown(worker: PrAnalysisWorker) {
     console.info(`Received ${signal}; closing PR analysis worker.`);
 
     try {
+      await outboxRecovery?.stop();
+      await feedbackRecovery?.stop();
+      await publicationRecovery?.stop();
       await worker.close();
       process.exit(0);
     } catch (error) {
       console.error("Failed to close PR analysis worker", {
-        error: error instanceof Error ? error.message : String(error)
+        error: "worker_shutdown_failed"
       });
       process.exit(1);
     }
@@ -121,19 +131,12 @@ if (isDirectlyExecuted()) {
   });
 
   registerPrAnalysisWorkerLogging(worker);
-  registerPrAnalysisWorkerShutdown(worker);
-
-  cleanupOldCheckouts()
-    .then(({ removedCount }) => {
-      if (removedCount > 0) {
-        console.info("Cleaned up old checkout directories", { removedCount });
-      }
-    })
-    .catch((error) => {
-      console.warn("Checkout cleanup failed", {
-        error: error instanceof Error ? error.message : String(error)
-      });
-    });
+  const outboxRecovery = startAnalysisOutboxRecovery();
+  const feedbackRecovery = startReviewFeedbackRecovery();
+  const publicationRecovery = startGitHubPublicationRecovery();
+  registerPrAnalysisWorkerShutdown(
+    worker, outboxRecovery, feedbackRecovery, publicationRecovery
+  );
 
   console.info("PR analysis worker started", {
     queue: PR_ANALYSIS_QUEUE_NAME,

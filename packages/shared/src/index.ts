@@ -1,4 +1,4 @@
-export const REVIEWFORGE_APP_NAME = "ReviewForge";
+export const MERGELENS_APP_NAME = "MergeLens";
 
 export type DashboardAnalysisStatus =
   | "PENDING"
@@ -102,11 +102,49 @@ export type DashboardRiskFindingDto = {
   metadata: unknown;
 };
 
+export type DashboardReviewFindingDto = {
+  id: string;
+  code: string;
+  severity: string;
+  category: string;
+  title: string;
+  description: string;
+  impact: string;
+  path: string;
+  line: number;
+  evidence: string;
+  recommendation: string;
+  suggestedPatch: string | null;
+  agentPrompt: string;
+  fingerprint: string;
+  confidence: number;
+  source: string;
+  lifecycle?: "new" | "existing" | "dismissed";
+};
+
+export type DashboardResolvedFindingDto = {
+  fingerprint: string;
+  title: string;
+  path: string;
+  lastKnownLine: number;
+  severity: string;
+};
+
 export type DashboardTestRecommendationDto = {
   id: string;
   testPath: string;
   reason: string;
   confidence: string;
+};
+
+export type DashboardReviewCoverageDto = {
+  selectedFiles: number;
+  filesWithPatch: number;
+  filesWithoutPatch: number;
+  modelDiffSnippets: number;
+  specialistPassesCompleted: number;
+  aiFallback: boolean;
+  partial: boolean;
 };
 
 export type DashboardAnalysisDetailDto = DashboardAnalysisListItemDto & {
@@ -118,7 +156,10 @@ export type DashboardAnalysisDetailDto = DashboardAnalysisListItemDto & {
   failedAt: string | null;
   fileChanges: DashboardFileChangeDto[];
   riskFindings: DashboardRiskFindingDto[];
+  reviewFindings: DashboardReviewFindingDto[];
+  resolvedFindings?: DashboardResolvedFindingDto[];
   testRecommendations: DashboardTestRecommendationDto[];
+  reviewCoverage?: DashboardReviewCoverageDto | null;
 };
 
 export type DashboardHomeDto = {
@@ -128,3 +169,13 @@ export type DashboardHomeDto = {
   analyses: DashboardAnalysisListItemDto[];
   demo: boolean;
 };
+
+// Only synthetic public-demo data. Never substitute fixtures for an
+// authenticated user's repository or review results.
+export {
+  demoAnalysisId,
+  demoDashboardHome,
+  demoAnalysisDetail,
+  getDemoDashboardHome,
+  getDemoAnalysisDetail
+} from "./demo-data.ts";

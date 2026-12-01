@@ -1,17 +1,17 @@
 {
-  "name": "@reviewforge/web",
+  "name": "@mergelens/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "next build",
+    "build": "node scripts/safe-next-build.cjs",
     "dev": "next dev -p 3000",
     "start": "next start -p 3000",
-    "test": "echo \"No web tests configured yet\"",
+    "test": "vitest run --config src/vitest.ui.config.ts --no-file-parallelism",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@reviewforge/shared": "0.1.0",
+    "@mergelens/shared": "0.1.0",
     "lucide-react": "^1.24.0",
     "next": "^16.2.10",
     "react": "^19.2.7",
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3"
+    "@types/react-dom": "^19.2.3",
+    "vitest": "^4.1.10"
   }
 }

@@ -11,6 +11,7 @@ export type PrAnalysisJobPayload = {
   baseSha?: string;
   deliveryId: string;
   force?: boolean;
+  requestedAction?: "review" | "autofix";
   requestedBy?: string;
   requestedByCommentId?: string;
 };

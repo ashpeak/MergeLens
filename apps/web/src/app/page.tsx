@@ -2,336 +2,141 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  Code2,
-  Database,
-  GitPullRequest,
-  KeyRound,
-  RefreshCw,
-  ShieldCheck
+  AlertTriangle, ArrowRight, Database, GitPullRequest, KeyRound,
+  RefreshCw, ShieldCheck, WifiOff
 } from "lucide-react";
 
-import { REVIEWFORGE_APP_NAME } from "@reviewforge/shared";
+import type { DashboardHomeDto } from "@mergelens/shared";
+import { MERGELENS_APP_NAME } from "@mergelens/shared";
 
-import { ApiRequestError, dashboardHasData, getDashboardHome } from "../lib/api";
-import {
-  formatDate,
-  formatRiskLevel,
-  formatStatus,
-  riskClassName,
-  statusClassName
-} from "../lib/format";
+import { ApiRequestError, getDashboardHome } from "../lib/api";
+import { DashboardExplorer } from "./DashboardExplorer";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  let home: Awaited<ReturnType<typeof getDashboardHome>>;
-  const headerList = await headers();
-  const cookieHeader = headerList.get("cookie") ?? undefined;
-
+  const cookie = (await headers()).get("cookie") ?? undefined;
   try {
-    home = await getDashboardHome(cookieHeader);
+    const home = await getDashboardHome(cookie);
+    return <DashboardContent home={home} />;
   } catch (error) {
     if (error instanceof ApiRequestError && error.status === 401) {
       return <AuthRequired />;
     }
-
-    return <SetupRequired apiUnavailable />;
+    return <ServiceUnavailable />;
   }
-
-  if (!dashboardHasData(home)) {
-    return <SetupRequired />;
-  }
-
-  return <DashboardContent home={home} />;
 }
 
 function AuthRequired() {
   return (
     <main className="login-shell">
-      <div className="login-card glass-panel">
+      <section className="login-card glass-panel" aria-labelledby="auth-required-heading">
         <div className="login-header">
-          <div className="logo-glow"></div>
-          <h1>ReviewForge</h1>
-          <p className="subtitle">Sign in to view your dashboard</p>
+          <div className="logo-glow" aria-hidden="true" />
+          <h1 id="auth-required-heading">Welcome to MergeLens</h1>
+          <p className="subtitle">Sign in with GitHub to inspect your real PR analysis results.</p>
         </div>
         <div className="action-buttons">
-          <Link href="/login" className="btn-primary login-btn">
-            Continue with GitHub
-          </Link>
-          <Link href="/demo" className="btn-secondary login-btn">
-            View Demo
-          </Link>
+          <Link href="/login" className="btn-primary login-btn">Continue with GitHub <ArrowRight size={16} /></Link>
+          <Link href="/demo" className="btn-secondary login-btn">Explore the demo</Link>
         </div>
-      </div>
+      </section>
     </main>
   );
 }
 
+function ServiceUnavailable() {
+  return (
+    <main className="login-shell">
+      <section className="login-card glass-panel" aria-labelledby="service-unavailable-heading">
+        <WifiOff size={28} aria-hidden="true" style={{ margin: "0 auto 20px", color: "#71717a" }} />
+        <h1 id="service-unavailable-heading">Dashboard unavailable</h1>
+        <p className="subtitle" style={{ lineHeight: 1.7, margin: "10px 0 24px" }}>We couldn&apos;t load your dashboard right now. Your repositories and saved reviews have not been changed.</p>
+        <div className="action-buttons">
+          <Link href="/" className="btn-primary login-btn">Retry dashboard <RefreshCw size={16} /></Link>
+          <Link href="/demo" className="btn-secondary login-btn">View demo data</Link>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+/** Rendered for both authenticated accounts and the public demo from real API DTOs. */
 export function DashboardContent({
   home,
   analysisBasePath = "/analyses",
   dashboardHref = "/"
 }: {
-  home: Awaited<ReturnType<typeof getDashboardHome>>;
+  home: DashboardHomeDto;
   analysisBasePath?: string;
   dashboardHref?: string;
 }) {
   const { overview } = home;
-
+  const riskLevels = (["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const);
+  const scoredRuns = riskLevels.reduce((total, level) => total + overview.riskCounts[level], 0);
   return (
-    <main className="app-shell">
-      <header className="topbar">
+    <main className="app-shell dashboard-shell">
+      <header className="topbar dashboard-header">
         <div>
-          <p className="eyebrow">Dashboard</p>
-          <h1>{REVIEWFORGE_APP_NAME}</h1>
+          <p className="eyebrow">PR QUALITY WORKSPACE</p>
+          <h1>{MERGELENS_APP_NAME}<span className="dashboard-title-mark"> / Dashboard</span></h1>
+          <p className="dashboard-subtitle">Track risk signals, inspect evidence and review the work behind your pull requests.</p>
         </div>
-        <div className="topbar-actions">
-          {home.demo ? <span className="demo-badge">Demo data</span> : null}
-          <Link
-            className="icon-button"
-            href={dashboardHref}
-            aria-label="Refresh dashboard"
-          >
-            <RefreshCw size={18} />
+        <div className="topbar-actions dashboard-actions">
+          {home.demo ? <span className="demo-badge">Demo data</span> : (
+            <Link className="icon-button" href="/settings/ai"><KeyRound size={17} /> AI settings</Link>
+          )}
+          <Link className="icon-button" href={dashboardHref} aria-label="Refresh dashboard data" title="Refresh dashboard data">
+            <RefreshCw size={17} />
           </Link>
         </div>
       </header>
 
-      <section className="summary-grid" aria-label="Dashboard summary">
-        <MetricCard
-          icon={<Database size={20} />}
-          label="Repositories"
-          value={overview.repositoryCount}
-          detail="Connected installations"
-        />
-        <MetricCard
-          icon={<GitPullRequest size={20} />}
-          label="Open PRs"
-          value={overview.openPullRequestCount}
-          detail="Currently tracked"
-        />
-        <MetricCard
-          icon={<ShieldCheck size={20} />}
-          label="Completed"
-          value={overview.completedAnalysisCount}
-          detail={`${overview.analysisCount} total analyses`}
-        />
-        <MetricCard
-          icon={<AlertTriangle size={20} />}
-          label="Needs attention"
-          value={overview.failedAnalysisCount}
-          detail="Failed or comment failed"
-        />
+      <section className="summary-grid dashboard-summary" aria-label="Workspace metrics">
+        <MetricCard icon={<Database size={19} />} label="Repositories" value={overview.repositoryCount} detail="Connected installations" />
+        <MetricCard icon={<GitPullRequest size={19} />} label="Open pull requests" value={overview.openPullRequestCount} detail="Currently tracked" />
+        <MetricCard icon={<ShieldCheck size={19} />} label="Completed reviews" value={overview.completedAnalysisCount} detail={overview.analysisCount + " total runs"} />
+        <MetricCard icon={<AlertTriangle size={19} />} label="Needs attention" value={overview.failedAnalysisCount} detail="Failed analyses or comments" />
       </section>
 
-      <section className="content-grid">
-        <div className="panel wide">
-          <div className="panel-header">
-            <div>
-              <h2>Repositories</h2>
-              <p>Installed repositories and their latest PR analysis.</p>
-            </div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Repository</th>
-                  <th>PRs</th>
-                  <th>Latest risk</th>
-                  <th>Status</th>
-                  <th>Updated</th>
-                </tr>
-              </thead>
-              <tbody>
-                {home.repositories.map((repository) => (
-                  <tr key={repository.id}>
-                    <td>
-                      <strong>{repository.fullName}</strong>
-                      <span> {repository.defaultBranch ?? "No default branch"}</span>
-                    </td>
-                    <td>{repository.pullRequestCount}</td>
-                    <td>
-                      <RiskPill level={repository.latestAnalysis?.riskLevel ?? null} />
-                    </td>
-                    <td>
-                      {repository.latestAnalysis ? (
-                        <StatusPill status={repository.latestAnalysis.status} />
-                      ) : (
-                        <span className="muted">No analysis</span>
-                      )}
-                    </td>
-                    <td>{formatDate(repository.updatedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <section className="dashboard-risk-panel" aria-labelledby="dashboard-risk-heading">
+        <div className="dashboard-risk-heading">
+          <div><p className="eyebrow">RISK OVERVIEW</p><h2 id="dashboard-risk-heading">Recorded analysis risk</h2></div>
+          <span>{scoredRuns} scored {scoredRuns === 1 ? "run" : "runs"} · all returned risk buckets</span>
         </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Risk Mix</h2>
-              <p>Analysis count by latest risk level.</p>
-            </div>
-          </div>
-          <div className="risk-stack">
-            {(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((level) => (
-              <div className="risk-row" key={level}>
-                <span className={`dot ${riskClassName(level)}`} />
-                <span>{formatRiskLevel(level)}</span>
-                <strong>{overview.riskCounts[level]}</strong>
+        {scoredRuns > 0 ? (
+          <div className="dashboard-risk-bars">
+            {riskLevels.map((level) => (
+              <div className="dashboard-risk-row" key={level}>
+                <div><strong>{level.toLowerCase().replace(/^\w/, (character) => character.toUpperCase())}</strong><span>{overview.riskCounts[level]}</span></div>
+                <progress value={overview.riskCounts[level]} max={scoredRuns}
+                  aria-label={level.toLowerCase() + " risk runs"}
+                  className={"dashboard-risk-progress dashboard-risk-" + level.toLowerCase()} />
               </div>
             ))}
           </div>
-        </div>
+        ) : <p className="dashboard-risk-empty">No scored analyses yet. Risk distribution will populate when results are available.</p>}
       </section>
 
-      <section className="content-grid">
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Recent Pull Requests</h2>
-              <p>Most recently updated pull requests.</p>
-            </div>
-          </div>
-          <div className="list">
-            {home.pullRequests.map((pullRequest) => (
-              <article className="list-item" key={pullRequest.id}>
-                <div>
-                  <strong>
-                    #{pullRequest.number} {pullRequest.title}
-                  </strong>
-                  <span>
-                    {pullRequest.repositoryFullName} by {pullRequest.authorLogin}
-                  </span>
-                </div>
-                <div className="list-item-meta">
-                  {pullRequest.latestAnalysis ? (
-                    <RiskPill level={pullRequest.latestAnalysis.riskLevel} />
-                  ) : (
-                    <span className="muted">Queued later</span>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Latest Reports</h2>
-              <p>Open analysis reports for review.</p>
-            </div>
-          </div>
-          <div className="list">
-            {home.analyses.map((analysis) => (
-              <Link
-                className="list-item linked"
-                href={`${analysisBasePath}/${analysis.id}`}
-                key={analysis.id}
-              >
-                <div>
-                  <strong>
-                    #{analysis.pullRequestNumber} {analysis.pullRequestTitle}
-                  </strong>
-                  <span>{analysis.repositoryFullName}</span>
-                </div>
-                <div className="list-item-meta">
-                  <RiskPill level={analysis.riskLevel} />
-                  <StatusPill status={analysis.status} />
-                </div>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <footer className="footer-note">
-        <Activity size={16} />
-        Dashboard data is served by the ReviewForge API from PostgreSQL.
-      </footer>
-    </main>
-  );
-}
-
-function SetupRequired({ apiUnavailable = false }: { apiUnavailable?: boolean }) {
-  return (
-    <main className="login-shell">
-      <div className="login-card glass-panel">
-        <div className="login-header">
-          <div className="logo-glow"></div>
-          <h1>{apiUnavailable ? "API Unavailable" : "Setup Required"}</h1>
-          <p className="subtitle">
-            {apiUnavailable
-              ? "Start the API and Worker processes to continue."
-              : "Install the GitHub App to start analyzing PRs."}
-          </p>
-        </div>
-        <div className="action-buttons">
-          {!apiUnavailable && (
-            <Link href="/login" className="btn-primary login-btn">
-              Continue with GitHub
-            </Link>
-          )}
-          <Link href="/demo" className="btn-secondary login-btn">
-            View Demo Dashboard
-          </Link>
-        </div>
-      </div>
+      <DashboardExplorer home={home} analysisBasePath={analysisBasePath} dashboardHref={dashboardHref} />
     </main>
   );
 }
 
 function MetricCard({
-  icon,
-  label,
-  value,
-  detail
+  icon, label, value, detail
 }: {
   icon: ReactNode;
   label: string;
   value: number;
   detail: string;
 }) {
-  return (
-    <div className="metric">
-      <div className="metric-icon">{icon}</div>
-      <div>
-        <span>{label}</span>
-        <strong>{value}</strong>
-        <small>{detail}</small>
-      </div>
+  return <div className="metric">
+    <div className="metric-icon">{icon}</div>
+    <div>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{detail}</small>
     </div>
-  );
-}
-
-function RiskPill({
-  level
-}: {
-  level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
-}) {
-  return (
-    <span className={`pill ${riskClassName(level)}`}>{formatRiskLevel(level)}</span>
-  );
-}
-
-function StatusPill({
-  status
-}: {
-  status:
-  | "PENDING"
-  | "RUNNING"
-  | "COMPLETED"
-  | "FAILED"
-  | "COMMENT_FAILED"
-  | "SKIPPED";
-}) {
-  return (
-    <span className={`pill ${statusClassName(status)}`}>{formatStatus(status)}</span>
-  );
+  </div>;
 }

@@ -34,7 +34,7 @@ describe("auth routes", () => {
     );
     expect(response.headers.location).toContain("client_id=client-id");
     expect(
-      cookieValue(response.headers["set-cookie"], "reviewforge_oauth_state")
+      cookieValue(response.headers["set-cookie"], "mergelens_oauth_state")
     ).toContain(".");
 
     await app.close();
@@ -86,10 +86,14 @@ describe("auth routes", () => {
           }
         )
       );
+    const syncPersonalInstallations = vi.fn().mockResolvedValue({
+      syncedInstallations: 1, syncedRepositories: 2
+    });
     const app = await buildApp({
       auth: {
         db,
         fetchImpl,
+        syncPersonalInstallations,
         githubClientId: "client-id",
         githubClientSecret: "client-secret",
         sessionSecret: "test-session-secret"
@@ -101,14 +105,14 @@ describe("auth routes", () => {
     });
     const signedState = cookieValue(
       loginResponse.headers["set-cookie"],
-      "reviewforge_oauth_state"
+      "mergelens_oauth_state"
     );
     const returnedState = signedState?.split(".")[0];
     const callbackResponse = await app.inject({
       method: "GET",
       url: `/api/auth/github/callback?code=code&state=${returnedState}`,
       headers: {
-        cookie: `reviewforge_oauth_state=${encodeURIComponent(signedState ?? "")}`
+        cookie: `mergelens_oauth_state=${encodeURIComponent(signedState ?? "")}`
       }
     });
 
@@ -121,6 +125,10 @@ describe("auth routes", () => {
         }
       })
     );
+    expect(syncPersonalInstallations).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "user-id",
+      profile: expect.objectContaining({ id: 123, login: "octocat" })
+    }));
     expect(db.session.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -129,7 +137,7 @@ describe("auth routes", () => {
       })
     );
     expect(
-      cookieValue(callbackResponse.headers["set-cookie"], "reviewforge_session")
+      cookieValue(callbackResponse.headers["set-cookie"], "mergelens_session")
     ).toBeTruthy();
 
     await app.close();
@@ -197,7 +205,7 @@ describe("auth routes", () => {
       method: "GET",
       url: "/api/auth/me",
       headers: {
-        cookie: "reviewforge_session=test-token"
+        cookie: "mergelens_session=test-token"
       }
     });
 
@@ -234,7 +242,7 @@ describe("auth routes", () => {
       method: "POST",
       url: "/api/auth/logout",
       headers: {
-        cookie: "reviewforge_session=test-token"
+        cookie: "mergelens_session=test-token"
       }
     });
 

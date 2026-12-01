@@ -1,4 +1,5 @@
 import { RiskFindingSeverity, RiskLevel } from "../generated/prisma/enums.js";
+import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 import type { ParsedFileChange, RiskTag } from "../diff/diff-parser.js";
 
 export type RiskFindingCode =
@@ -15,6 +16,10 @@ export type RiskFindingCode =
   | "SECRET_EXPOSURE_RISK"
   | "SQL_INJECTION_RISK"
   | "API_RESPONSE_CONTRACT_CHANGED"
+  | "EVIDENCE_FINDING_CRITICAL"
+  | "EVIDENCE_FINDING_HIGH"
+  | "EVIDENCE_FINDING_MEDIUM"
+  | "EVIDENCE_FINDING_LOW"
   | "NO_TESTS_CHANGED"
   | "CORE_SERVICE_CHANGED";
 
@@ -48,6 +53,10 @@ type FindingInput = {
   points: number;
   message: string;
   metadata?: Record<string, unknown>;
+};
+
+export type ScoreRiskOptions = {
+  evidenceFindings?: EvidenceFinding[];
 };
 
 const maxScore = 100;
@@ -275,7 +284,93 @@ function calculateMissingTestPoints(input: {
   return 4;
 }
 
-export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
+function evidenceSeverityToPrismaSeverity(severity: EvidenceFinding["severity"]) {
+  switch (severity) {
+    case "critical":
+      return RiskFindingSeverity.CRITICAL;
+    case "high":
+      return RiskFindingSeverity.HIGH;
+    case "medium":
+      return RiskFindingSeverity.MEDIUM;
+    case "low":
+      return RiskFindingSeverity.LOW;
+  }
+}
+
+function evidenceFindingCodeForSeverity(
+  severity: EvidenceFinding["severity"]
+): RiskFindingCode {
+  switch (severity) {
+    case "critical":
+      return "EVIDENCE_FINDING_CRITICAL";
+    case "high":
+      return "EVIDENCE_FINDING_HIGH";
+    case "medium":
+      return "EVIDENCE_FINDING_MEDIUM";
+    case "low":
+      return "EVIDENCE_FINDING_LOW";
+  }
+}
+
+function baseEvidencePoints(severity: EvidenceFinding["severity"]) {
+  switch (severity) {
+    case "critical":
+      return 35;
+    case "high":
+      return 30;
+    case "medium":
+      return 10;
+    case "low":
+      return 4;
+  }
+}
+
+function createEvidenceRiskFindings(evidenceFindings: EvidenceFinding[] = []) {
+  const findingsBySeverity = new Map<
+    EvidenceFinding["severity"],
+    EvidenceFinding[]
+  >();
+
+  for (const finding of evidenceFindings) {
+    const findings = findingsBySeverity.get(finding.severity) ?? [];
+
+    findings.push(finding);
+    findingsBySeverity.set(finding.severity, findings);
+  }
+
+  return [...findingsBySeverity.entries()]
+    .sort(
+      ([leftSeverity], [rightSeverity]) =>
+        baseEvidencePoints(rightSeverity) - baseEvidencePoints(leftSeverity)
+    )
+    .map(([severity, findings]) =>
+      createFinding({
+        code: evidenceFindingCodeForSeverity(severity),
+        severity: evidenceSeverityToPrismaSeverity(severity),
+        points: Math.round(
+          baseEvidencePoints(severity) * (1 + Math.log2(findings.length))
+        ),
+        message: `${findings.length} ${severity} evidence-backed code finding${findings.length === 1 ? "" : "s"} detected.`,
+        metadata: {
+          findingCount: findings.length,
+          findings: findings.slice(0, maxMetadataPaths).map((finding) => ({
+            code: finding.code,
+            category: finding.category,
+            title: finding.title,
+            path: finding.path,
+            line: finding.line,
+            confidence: finding.confidence,
+            fingerprint: finding.fingerprint
+          }))
+        }
+      })
+    );
+}
+
+export function scoreRisk(
+  fileChanges: ParsedFileChange[],
+  options: ScoreRiskOptions = {}
+): RiskAssessment {
   const metrics = buildMetrics(fileChanges);
   const findings: RiskFinding[] = [];
 
@@ -481,6 +576,8 @@ export function scoreRisk(fileChanges: ParsedFileChange[]): RiskAssessment {
       );
     }
   }
+
+  findings.push(...createEvidenceRiskFindings(options.evidenceFindings));
 
   const rawScore = findings.reduce(
     (total, finding) => total + finding.points,

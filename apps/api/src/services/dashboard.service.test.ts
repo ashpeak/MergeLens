@@ -4,6 +4,7 @@ import { AnalysisStatus, RiskLevel } from "../generated/prisma/enums.js";
 import {
   getDashboardAnalysisDetail,
   getDashboardHome,
+  getDashboardOverview,
   type DashboardPersistence
 } from "./dashboard.service.js";
 
@@ -28,6 +29,15 @@ function createAnalysis(overrides: Record<string, unknown> = {}) {
         possibleBreakingChanges: ["Checkout payments may fail."],
         suggestedImprovements: ["Add regression tests."],
         finalRecommendation: "Review carefully before merge."
+      },
+      reviewCoverage: {
+        selectedFiles: 2,
+        filesWithPatch: 1,
+        filesWithoutPatch: 1,
+        modelDiffSnippets: 1,
+        specialistPassesCompleted: 2,
+        aiFallback: false,
+        partial: true
       }
     },
     githubCommentId: "12345",
@@ -39,6 +49,7 @@ function createAnalysis(overrides: Record<string, unknown> = {}) {
     updatedAt: now,
     pullRequest: {
       id: "pull-request-uuid",
+      repositoryId: "repository-uuid",
       number: 42,
       title: "Update checkout validation",
       authorLogin: "developer",
@@ -48,6 +59,7 @@ function createAnalysis(overrides: Record<string, unknown> = {}) {
     },
     fileChanges: [],
     riskFindings: [],
+    reviewFindings: [],
     testRecommendations: [],
     ...overrides
   };
@@ -145,6 +157,26 @@ function createDashboardDbMock() {
                 points: 25
               }
             }
+          ],
+          reviewFindings: [
+            {
+              id: "review-finding-uuid",
+              code: "API_RESPONSE_CONTRACT_CHANGE",
+              severity: "high",
+              category: "api-contract",
+              title: "API response shape changed",
+              description: "Response changed.",
+              impact: "Clients may fail.",
+              path: "apps/api/src/routes/payment.routes.ts",
+              line: 84,
+              evidence: "return res.json({ status });",
+              recommendation: "Keep the existing response shape.",
+              suggestedPatch: null,
+              agentPrompt: "Fix this response shape.",
+              fingerprint: "api-contract:payment.routes.ts:84",
+              confidence: 0.82,
+              source: "deterministic"
+            }
           ]
         })
       )
@@ -169,7 +201,7 @@ describe("dashboard service", () => {
         riskCounts: {
           LOW: 0,
           MEDIUM: 0,
-          HIGH: 2,
+          HIGH: 1,
           CRITICAL: 0
         }
       },
@@ -226,8 +258,128 @@ describe("dashboard service", () => {
           severity: "HIGH"
         }
       ],
-      testRecommendations: []
+      reviewFindings: [
+        {
+          code: "API_RESPONSE_CONTRACT_CHANGE",
+          path: "apps/api/src/routes/payment.routes.ts",
+          line: 84,
+          lifecycle: "new"
+        }
+      ],
+      reviewCoverage: {
+        selectedFiles: 2,
+        filesWithoutPatch: 1,
+        partial: true
+      },
+      testRecommendations: [
+        {
+          id: "report-suggestion-0",
+          testPath: "payment.routes.test.ts",
+          confidence: "unverified",
+          reason: "Suggested by the review report; file existence is not verified."
+        }
+      ]
     });
+  });
+
+  it("classifies recurring and apparently resolved findings across completed scans", async () => {
+    const db = createDashboardDbMock();
+    (db.analysisRun.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([{
+      id: "previous-run",
+      reviewFindings: [
+        {
+          fingerprint: "api-contract:payment.routes.ts:84",
+          title: "API response shape changed",
+          path: "apps/api/src/routes/payment.routes.ts",
+          line: 76,
+          severity: "high"
+        },
+        {
+          fingerprint: "security:previous-issue",
+          title: "Previous unsafe query",
+          path: "server/legacy.ts",
+          line: 19,
+          severity: "high"
+        }
+      ]
+    }]);
+    const detail = await getDashboardAnalysisDetail("analysis-uuid", db);
+    expect(detail?.reviewFindings[0]?.lifecycle).toBe("existing");
+    expect(detail?.resolvedFindings).toEqual([{
+      fingerprint: "security:previous-issue",
+      title: "Previous unsafe query",
+      path: "server/legacy.ts",
+      lastKnownLine: 19,
+      severity: "high"
+    }]);
+    expect(db.analysisRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          pullRequestId: "pull-request-uuid",
+          status: AnalysisStatus.COMPLETED
+        }),
+        take: 1
+      })
+    );
+  });
+
+  it("shows stored dismissed findings distinctly from unresolved review issues", async () => {
+    const db = createDashboardDbMock();
+    const findDismissed = vi.fn().mockResolvedValue([{
+      fingerprint: "api-contract:payment.routes.ts:84"
+    }]);
+    Object.assign(db, {
+      reviewFindingDismissal: { findMany: findDismissed }
+    });
+    const detail = await getDashboardAnalysisDetail("analysis-uuid", db);
+    expect(findDismissed).toHaveBeenCalledWith({
+      where: { repositoryId: "repository-uuid", pullRequestNumber: 42 },
+      select: { fingerprint: true }
+    });
+    expect(detail?.reviewFindings[0]?.lifecycle).toBe("dismissed");
+  });
+
+  it("prioritizes real discovered test paths over unverified AI suggestions", async () => {
+    const db = createDashboardDbMock();
+    const prior = createAnalysis();
+    (db.analysisRun.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createAnalysis({
+        reportJson: {
+          ...prior.reportJson,
+          existingTestPaths: ["src/payment.routes.test.ts"]
+        }
+      })
+    );
+    const detail = await getDashboardAnalysisDetail("analysis-uuid", db);
+    expect(detail?.testRecommendations).toEqual([{
+      id: "existing-test-0",
+      testPath: "src/payment.routes.test.ts",
+      reason: "File found in the reviewed checkout; relevance inferred from filename/path.",
+      confidence: "existing file"
+    }]);
+  });
+
+  it("counts only the latest completed review per PR for risk distribution", async () => {
+    const db = createDashboardDbMock();
+    (db.analysisRun.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { riskLevel: RiskLevel.HIGH },
+      { riskLevel: RiskLevel.LOW }
+    ]);
+    const overview = await getDashboardOverview(db);
+    expect(overview.riskCounts).toEqual({
+      LOW: 1,
+      MEDIUM: 0,
+      HIGH: 1,
+      CRITICAL: 0
+    });
+    expect(db.analysisRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        distinct: ["pullRequestId"],
+        where: expect.objectContaining({
+          status: AnalysisStatus.COMPLETED
+        })
+      })
+    );
   });
 
   it("scopes dashboard queries to the authenticated user's installations", async () => {

@@ -8,7 +8,7 @@ function parseRetryAfterMs(response: Response) {
     const seconds = Number(retryAfter);
 
     if (Number.isFinite(seconds) && seconds > 0) {
-      return seconds * 1000;
+      return Math.min(seconds * 1000, 120_000);
     }
   }
 
@@ -29,16 +29,29 @@ function parseRetryAfterMs(response: Response) {
   return fallbackRetryDelayMs;
 }
 
-function isRateLimitResponse(response: Response) {
+async function isRateLimitResponse(response: Response) {
   if (response.status === 429) {
     return true;
   }
 
   if (
     response.status === 403 &&
-    response.headers.get("x-ratelimit-remaining") === "0"
+    (response.headers.get("x-ratelimit-remaining") === "0" ||
+      response.headers.has("retry-after"))
   ) {
     return true;
+  }
+
+  if (response.status === 403) {
+    // GitHub's secondary rate limiter can return 403 without exhausting
+    // the ordinary core API quota. Inspect a copy without logging its body.
+    try {
+      const body = (await response.clone().text()).slice(0, 2048).toLowerCase();
+      return body.includes("secondary rate limit") ||
+        body.includes("abuse detection");
+    } catch {
+      return false;
+    }
   }
 
   return false;
@@ -53,14 +66,15 @@ function delay(ms: number) {
 export async function fetchWithRateLimitRetry(
   url: string,
   init: RequestInit,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  sleep: (milliseconds: number) => Promise<void> = delay
 ): Promise<Response> {
   let lastResponse: Response | undefined;
 
   for (let attempt = 0; attempt <= maxRateLimitRetries; attempt += 1) {
     const response = await fetchImpl(url, init);
 
-    if (!isRateLimitResponse(response)) {
+    if (!(await isRateLimitResponse(response))) {
       return response;
     }
 
@@ -69,11 +83,11 @@ export async function fetchWithRateLimitRetry(
     if (attempt < maxRateLimitRetries) {
       const retryMs = parseRetryAfterMs(response);
       console.warn("GitHub API rate limited, retrying", {
-        url,
+        status: response.status,
         attempt: attempt + 1,
         retryMs
       });
-      await delay(retryMs);
+      await sleep(retryMs);
     }
   }
 

@@ -5,6 +5,10 @@ import Parser from "tree-sitter";
 import TypeScript from "tree-sitter-typescript";
 
 import type { ParsedFileChange, RiskTag } from "../diff/diff-parser.js";
+import {
+  buildRepositoryImpactContext,
+  type RepositoryImpactContext
+} from "./repository-impact-context.js";
 
 export type AstSymbolKind =
   | "function"
@@ -42,6 +46,7 @@ export type AstFileContext = {
 export type AstReviewContext = {
   parser: "tree-sitter";
   files: AstFileContext[];
+  repositoryImpact?: RepositoryImpactContext;
   errorMessage?: string;
 };
 
@@ -383,6 +388,14 @@ export async function buildAstReviewContext(input: {
 
   return {
     parser: "tree-sitter",
-    files
+    files,
+    repositoryImpact: await buildRepositoryImpactContext({
+      checkoutPath: input.checkoutPath,
+      fileChanges: input.fileChanges
+    }).catch(() => ({
+      scannedSourceFiles: 0,
+      scanLimitReached: true,
+      relatedFiles: []
+    }))
   };
 }

@@ -1,7 +1,7 @@
 module.exports = {
   apps: [
     {
-      name: 'reviewforge-api',
+      name: 'mergelens-api',
       cwd: './apps/api',
       script: 'dist/server.js',
       instances: 1,
@@ -14,7 +14,7 @@ module.exports = {
       }
     },
     {
-      name: 'reviewforge-worker',
+      name: 'mergelens-worker',
       cwd: './apps/api',
       script: 'dist/workers/pr-analysis.worker.js',
       instances: 1,
@@ -26,7 +26,7 @@ module.exports = {
       }
     },
     {
-      name: 'reviewforge-web',
+      name: 'mergelens-web',
       cwd: './apps/web',
       script: 'node_modules/next/dist/bin/next',
       args: 'start -p 3000',

@@ -74,7 +74,7 @@ function createIssueCommentPayload() {
     },
     comment: {
       id: 555,
-      body: "/reviewforge recheck",
+      body: "/mergelens recheck",
       user: {
         login: "developer",
         type: "User"
@@ -84,6 +84,7 @@ function createIssueCommentPayload() {
 }
 
 function createDbMock() {
+  let outboxIntent: Record<string, unknown> | null = null;
   const tx = {
     installation: {
       upsert: vi.fn().mockResolvedValue({ id: "installation-uuid" })
@@ -102,6 +103,10 @@ function createDbMock() {
         headSha: "head-sha",
         baseSha: "base-sha"
       }),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: vi.fn().mockResolvedValue({
+        id: "pull-request-uuid", number: 42, headSha: "head-sha", baseSha: "base-sha"
+      }),
       findUnique: vi.fn().mockResolvedValue({
         id: "pull-request-uuid",
         number: 42,
@@ -111,12 +116,23 @@ function createDbMock() {
     },
     webhookEvent: {
       create: vi.fn().mockResolvedValue({ id: "event-uuid" })
+    },
+    analysisEnqueueIntent: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        outboxIntent = { id: "intent-uuid", status: "pending", attempts: 0, nextAttemptAt: new Date(0), ...data };
+        return outboxIntent;
+      })
     }
   };
 
   return {
     webhookEvent: {
       findUnique: vi.fn().mockResolvedValue(null)
+    },
+    analysisEnqueueIntent: {
+      findUnique: vi.fn(async ({ where }: { where: { deliveryId: string } }) =>
+        outboxIntent?.deliveryId === where.deliveryId ? outboxIntent : null),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 })
     },
     $transaction: vi.fn(async (callback) => callback(tx))
   };
@@ -197,6 +213,7 @@ describe("GitHub webhook route", () => {
   it("verifies GitHub signatures and enqueues supported PR comment commands", async () => {
     const payload = createIssueCommentPayload();
     const rawBody = JSON.stringify(payload);
+    const verifyCommentPermission = vi.fn().mockResolvedValue(true);
     const queue = {
       add: vi
         .fn()
@@ -206,7 +223,8 @@ describe("GitHub webhook route", () => {
       githubWebhook: {
         webhookSecret: "test-webhook-secret",
         db: createDbMock() as never,
-        queue
+        queue,
+        verifyCommentPermission
       }
     });
 

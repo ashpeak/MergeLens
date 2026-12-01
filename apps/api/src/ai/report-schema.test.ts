@@ -4,7 +4,7 @@ import { RiskLevel } from "../generated/prisma/enums.js";
 import {
   createFallbackReport,
   toReportRiskLevel,
-  validateReviewForgeReport
+  validateMergeLensReport
 } from "./report-schema.js";
 
 describe("report schema", () => {
@@ -15,8 +15,8 @@ describe("report schema", () => {
     expect(toReportRiskLevel(RiskLevel.CRITICAL)).toBe("Critical");
   });
 
-  it("validates a structured ReviewForge report", () => {
-    const report = validateReviewForgeReport({
+  it("validates a structured MergeLens report", () => {
+    const report = validateMergeLensReport({
       summary: "Payment API changed.",
       riskLevel: "High",
       mainRisks: ["Payment logic changed."],

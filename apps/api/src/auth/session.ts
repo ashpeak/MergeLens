@@ -6,7 +6,7 @@ import {
   type AuthPersistence
 } from "../services/auth.service.js";
 
-export const SESSION_COOKIE_NAME = "reviewforge_session";
+export const SESSION_COOKIE_NAME = "mergelens_session";
 
 export function getSessionToken(request: FastifyRequest) {
   return parseCookies(request.headers.cookie).get(SESSION_COOKIE_NAME);

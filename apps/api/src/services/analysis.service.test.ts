@@ -84,6 +84,7 @@ function createDbMock(overrides: {
   existingAnalysisRun?: AnalysisRun | null;
   repositoryRecord?: Repository | null;
   pullRequestRecord?: PullRequest | null;
+  previousReviewFindings?: Array<{ fingerprint: string }>;
 } = {}) {
   const runningAnalysisRun = createAnalysisRun();
   const updatedAnalysisRun = createAnalysisRun({
@@ -118,6 +119,13 @@ function createDbMock(overrides: {
       riskFinding: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         createMany: vi.fn().mockResolvedValue({ count: 0 })
+      },
+      reviewFinding: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        createMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findMany: vi
+          .fn()
+          .mockResolvedValue(overrides.previousReviewFindings ?? [])
       }
     } as unknown as AnalysisPersistence,
     runningAnalysisRun,
@@ -126,6 +134,35 @@ function createDbMock(overrides: {
 }
 
 describe("analysis service", () => {
+  it("skips queued work after the repository has been removed or suspended", async () => {
+    const { db } = createDbMock({
+      repositoryRecord: { ...repository, isActive: false }
+    });
+    const executor = vi.fn();
+    const commentPoster = vi.fn();
+    const result = await processPrAnalysisJob({ payload, db, executor, commentPoster });
+    expect(result).toEqual({
+      status: "skipped",
+      analysisRunId: "analysis-run-uuid",
+      reason: "repository_inactive_before_analysis"
+    });
+    expect(executor).not.toHaveBeenCalled();
+    expect(commentPoster).not.toHaveBeenCalled();
+  });
+
+  it("skips superseded queued work before checking out the old commit", async () => {
+    const { db } = createDbMock({
+      pullRequestRecord: { ...pullRequest, headSha: "more-recent-sha" }
+    });
+    const executor = vi.fn();
+    const result = await processPrAnalysisJob({ payload, db, executor });
+    expect(result).toMatchObject({
+      status: "skipped",
+      reason: "pull_request_not_current_before_analysis"
+    });
+    expect(executor).not.toHaveBeenCalled();
+  });
+
   it("creates an analysis run and marks it skipped until the pipeline is implemented", async () => {
     const { db } = createDbMock();
 
@@ -282,6 +319,13 @@ describe("analysis service", () => {
               summary: "Payment and migration risk detected.",
               riskLevel: "Critical"
             }),
+            reviewCoverage: expect.objectContaining({
+              selectedFiles: 2,
+              filesWithoutPatch: 1,
+              modelDiffSnippets: 1,
+              partial: true
+            }),
+            existingTestPaths: [],
             ai: {
               provider: "mock",
               isFallback: false
@@ -381,6 +425,313 @@ describe("analysis service", () => {
     );
   });
 
+  it("refuses to publish when a newer PR commit supersedes this analysis", async () => {
+    const { db } = createDbMock();
+    const findPullRequest = db.pullRequest.findUnique as ReturnType<typeof vi.fn>;
+    findPullRequest
+      .mockResolvedValueOnce(pullRequest)
+      .mockResolvedValueOnce({ ...pullRequest, headSha: "new-commit-sha" });
+    const commentPoster = vi.fn();
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Analyzed older commit.",
+        riskLevel: "Low",
+        mainRisks: [],
+        affectedModules: [],
+        suggestedTests: [],
+        reviewerChecklist: [],
+        possibleBreakingChanges: [],
+        suggestedImprovements: [],
+        finalRecommendation: "Review normally."
+      }
+    });
+    const result = await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [{
+          path: "src/server.ts",
+          status: "modified",
+          additions: 2,
+          deletions: 1,
+          totalChanges: 3,
+          isTestFile: false,
+          isConfigFile: false,
+          isMigrationFile: false,
+          isDependencyFile: false,
+          riskTags: ["api-route"]
+        }]
+      }),
+      reportGenerator,
+      commentPoster
+    });
+    expect(result).toEqual({
+      status: "skipped",
+      analysisRunId: "analysis-run-uuid",
+      reason: "pr_head_changed_before_publication"
+    });
+    expect(commentPoster).not.toHaveBeenCalled();
+  });
+
+  it("persists and posts only source-anchored AI findings, not invented lines", async () => {
+    const { db } = createDbMock();
+    const candidate = {
+      title: "A null user throws",
+      category: "correctness",
+      severity: "high",
+      path: "src/handler.ts",
+      line: 2,
+      evidence: "return user.name.toUpperCase();",
+      problem: "A null user triggers a runtime exception.",
+      impact: "The handler can crash.",
+      recommendation: "Validate user before dereferencing it.",
+      confidence: 0.95
+    };
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "vertex",
+      isFallback: false,
+      report: {
+        summary: "Review the changed handler.",
+        riskLevel: "Medium",
+        mainRisks: [],
+        affectedModules: ["handler"],
+        suggestedTests: [],
+        reviewerChecklist: [],
+        possibleBreakingChanges: [],
+        suggestedImprovements: [],
+        finalRecommendation: "Review carefully."
+      },
+      specialistReviewPasses: [{
+        pass: "correctness",
+        summary: "Found a likely null dereference.",
+        findings: [],
+        confidence: "high",
+        recommendation: "Validate user.",
+        candidateFindings: [
+          candidate,
+          { ...candidate, line: 50, title: "Hallucinated location" }
+        ]
+      }]
+    });
+    const commentPoster = vi.fn().mockResolvedValue({
+      action: "created",
+      commentId: "posted-comment"
+    });
+
+    await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        reviewConfig: {
+          pathFilters: [],
+          pathInstructions: [{
+            path: "src/**/*.ts",
+            instructions: "Do not change the public response contract."
+          }]
+        },
+        fileChanges: [{
+          path: "src/handler.ts",
+          status: "modified",
+          additions: 1,
+          deletions: 1,
+          totalChanges: 2,
+          patch: [
+            "@@ -1,3 +1,3 @@",
+            " function handle(user) {",
+            "-  return user.name;",
+            "+  return user.name.toUpperCase();",
+            " }"
+          ].join("\n"),
+          isTestFile: false,
+          isConfigFile: false,
+          isMigrationFile: false,
+          isDependencyFile: false,
+          riskTags: []
+        }]
+      }),
+      reportGenerator,
+      commentPoster
+    });
+
+    expect(db.reviewFinding?.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({
+        path: "src/handler.ts",
+        line: 2,
+        source: "ai-line-validated",
+        code: "AI_LINE_VALIDATED_ISSUE",
+        suggestedPatch: undefined
+      })]
+    });
+    expect(commentPoster).toHaveBeenCalledWith(expect.objectContaining({
+      evidenceFindings: [expect.objectContaining({
+        source: "ai-line-validated",
+        line: 2,
+        reviewInstructions: ["Do not change the public response contract."],
+        agentPrompt: expect.stringContaining("Do not change the public response contract.")
+      })],
+      inlineEvidenceFindings: [expect.objectContaining({
+        line: 2
+      })]
+    }));
+  });
+
+  it("persists evidence-backed review findings as first-class rows", async () => {
+    const { db } = createDbMock();
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Concrete issue found.",
+        riskLevel: "Medium",
+        mainRisks: ["1 high evidence-backed code finding detected."],
+        affectedModules: ["pages"],
+        suggestedTests: ["client/src/pages/Chat.test.tsx"],
+        reviewerChecklist: ["Review the inline finding."],
+        possibleBreakingChanges: ["Chat page may crash."],
+        suggestedImprovements: ["Keep state values within declared types."],
+        finalRecommendation: "Fix the finding before merge."
+      }
+    });
+
+    await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [
+          {
+            path: "client/src/pages/Chat.tsx",
+            status: "modified",
+            additions: 1,
+            deletions: 1,
+            totalChanges: 2,
+            isTestFile: false,
+            isConfigFile: false,
+            isMigrationFile: false,
+            isDependencyFile: false,
+            riskTags: []
+          }
+        ],
+        evidenceFindings: [
+          {
+            code: "NULL_STATE_ASSIGNMENT",
+            severity: "high",
+            category: "correctness",
+            title: "State setter assigns null through an any cast",
+            description: "Changed React code assigns null through an any cast.",
+            impact: "Render paths can crash when they receive null state.",
+            path: "client/src/pages/Chat.tsx",
+            line: 72,
+            evidence: "setMessages(null as any);",
+            recommendation: "Reset state to a valid value instead of null.",
+            agentPrompt: "Fix the null state assignment.",
+            fingerprint: "null-state-assignment:client/src/pages/chat.tsx:72",
+            confidence: 0.9
+          }
+        ]
+      }),
+      reportGenerator
+    });
+
+    expect(db.reviewFinding?.deleteMany).toHaveBeenCalledWith({
+      where: {
+        analysisRunId: "analysis-run-uuid"
+      }
+    });
+    expect(db.reviewFinding?.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          analysisRunId: "analysis-run-uuid",
+          code: "NULL_STATE_ASSIGNMENT",
+          severity: "high",
+          category: "correctness",
+          path: "client/src/pages/Chat.tsx",
+          line: 72,
+          fingerprint: "null-state-assignment:client/src/pages/chat.tsx:72"
+        })
+      ]
+    });
+  });
+
+  it("does not repost a maintainer-dismissed fingerprint, while retaining the audit evidence", async () => {
+    const { db } = createDbMock();
+    const fingerprint = "null-state-assignment:client/src/pages/chat.tsx:72";
+    const findDismissals = vi.fn().mockResolvedValue([{ fingerprint }]);
+    Object.assign(db, {
+      reviewFindingDismissal: { findMany: findDismissals }
+    });
+    const commentPoster = vi.fn().mockResolvedValue({
+      action: "created",
+      commentId: "existing-summary"
+    });
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Observed possible regression.",
+        riskLevel: "Medium",
+        mainRisks: [],
+        affectedModules: [],
+        suggestedTests: [],
+        reviewerChecklist: [],
+        possibleBreakingChanges: [],
+        suggestedImprovements: [],
+        finalRecommendation: "Review before merge."
+      }
+    });
+    await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [{
+          path: "client/src/pages/Chat.tsx",
+          status: "modified",
+          additions: 1,
+          deletions: 0,
+          totalChanges: 1,
+          isTestFile: false,
+          isConfigFile: false,
+          isMigrationFile: false,
+          isDependencyFile: false,
+          riskTags: []
+        }],
+        evidenceFindings: [{
+          code: "NULL_STATE_ASSIGNMENT",
+          severity: "high",
+          category: "correctness",
+          title: "Null state assignment",
+          description: "A state setter receives null.",
+          impact: "Rendering could crash.",
+          path: "client/src/pages/Chat.tsx",
+          line: 72,
+          evidence: "setMessages(null as any);",
+          recommendation: "Use an appropriate state value.",
+          agentPrompt: "Investigate the change.",
+          fingerprint,
+          confidence: 0.9
+        }]
+      }),
+      reportGenerator,
+      commentPoster
+    });
+    expect(findDismissals).toHaveBeenCalledWith({
+      where: { repositoryId: "repository-uuid", pullRequestNumber: 42 },
+      select: { fingerprint: true }
+    });
+    expect(db.reviewFinding?.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ fingerprint })]
+    });
+    expect(commentPoster).toHaveBeenCalledWith(expect.objectContaining({
+      evidenceFindings: [],
+      inlineEvidenceFindings: []
+    }));
+  });
+
   it("marks the run comment_failed when GitHub comment posting fails after report persistence", async () => {
     const { db } = createDbMock();
     const reportGenerator = vi.fn().mockResolvedValue({
@@ -436,6 +787,92 @@ describe("analysis service", () => {
         data: expect.objectContaining({
           status: AnalysisStatus.COMMENT_FAILED,
           errorMessage: "GitHub permission denied"
+        })
+      })
+    );
+  });
+
+  it("keeps repeated findings in the summary but suppresses duplicate inline comments", async () => {
+    const { db } = createDbMock({
+      previousReviewFindings: [
+        {
+          fingerprint: "null-state-assignment:client/src/pages/chat.tsx:72"
+        }
+      ]
+    });
+    const reportGenerator = vi.fn().mockResolvedValue({
+      provider: "mock",
+      isFallback: false,
+      report: {
+        summary: "Concrete issue found.",
+        riskLevel: "Medium",
+        mainRisks: ["1 high evidence-backed code finding detected."],
+        affectedModules: ["pages"],
+        suggestedTests: ["client/src/pages/Chat.test.tsx"],
+        reviewerChecklist: ["Review the inline finding."],
+        possibleBreakingChanges: ["Chat page may crash."],
+        suggestedImprovements: ["Keep state values within declared types."],
+        finalRecommendation: "Fix the finding before merge."
+      }
+    });
+    const commentPoster = vi.fn().mockResolvedValue({
+      action: "created",
+      commentId: "98765"
+    });
+    const evidenceFinding = {
+      code: "NULL_STATE_ASSIGNMENT",
+      severity: "high",
+      category: "correctness",
+      title: "State setter assigns null through an any cast",
+      description: "Changed React code assigns null through an any cast.",
+      impact: "Render paths can crash when they receive null state.",
+      path: "client/src/pages/Chat.tsx",
+      line: 72,
+      evidence: "setMessages(null as any);",
+      recommendation: "Reset state to a valid value instead of null.",
+      agentPrompt: "Fix the null state assignment.",
+      fingerprint: "null-state-assignment:client/src/pages/chat.tsx:72",
+      confidence: 0.9
+    };
+
+    await processPrAnalysisJob({
+      payload,
+      db,
+      executor: vi.fn().mockResolvedValue({
+        status: "completed",
+        fileChanges: [
+          {
+            path: "client/src/pages/Chat.tsx",
+            status: "modified",
+            additions: 1,
+            deletions: 1,
+            totalChanges: 2,
+            isTestFile: false,
+            isConfigFile: false,
+            isMigrationFile: false,
+            isDependencyFile: false,
+            riskTags: []
+          }
+        ],
+        evidenceFindings: [evidenceFinding]
+      }),
+      reportGenerator,
+      commentPoster
+    });
+
+    expect(commentPoster).toHaveBeenCalledWith(
+      expect.objectContaining({
+        evidenceFindings: [evidenceFinding],
+        inlineEvidenceFindings: []
+      })
+    );
+    expect(db.reviewFinding?.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          analysisRun: expect.objectContaining({
+            status: AnalysisStatus.COMPLETED,
+            githubCommentId: { not: null }
+          })
         })
       })
     );
