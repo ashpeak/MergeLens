@@ -1,5 +1,4 @@
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, mkdir, writeFile, unlink, rmdir } from "node:fs/promises";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -22,12 +21,13 @@ describe("AST review context", () => {
   });
 
   it("extracts imports, symbols, and API endpoints from changed TypeScript files", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "reviewforge-ast-"));
+    const root = await mkdtemp(path.join(process.cwd(), ".mergelens-ast-test-"));
+    const routesPath = path.join(root, "server", "routes.ts");
 
     try {
       await mkdir(path.join(root, "server"), { recursive: true });
       await writeFile(
-        path.join(root, "server", "routes.ts"),
+        routesPath,
         `import express from "express";
 
 export async function registerRoutes(app: express.Express) {
@@ -90,7 +90,11 @@ export async function registerRoutes(app: express.Express) {
         })
       );
     } finally {
-      await rm(root, { recursive: true, force: true });
+      // Remove only the exact files and known empty directories created by
+      // this test. Never perform recursive deletion or use OS temp paths.
+      await unlink(routesPath);
+      await rmdir(path.join(root, "server"));
+      await rmdir(root);
     }
   });
 });

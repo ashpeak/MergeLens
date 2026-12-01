@@ -1,7 +1,7 @@
 import type {
   DashboardAnalysisStatus,
   DashboardRiskLevel
-} from "@reviewforge/shared";
+} from "@mergelens/shared";
 
 export function formatDate(value: string | null) {
   if (!value) {

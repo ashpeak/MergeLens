@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { headers } from "next/headers";
-import { ArrowRight, Github } from "lucide-react";
+import { ArrowRight, GitBranch } from "lucide-react";
 
 import { getCurrentUser, githubLoginUrl, githubLogoutUrl } from "../../lib/auth";
 
@@ -20,7 +20,7 @@ export default async function LoginPage({
       <div className="login-card glass-panel">
         <div className="login-header">
           <div className="logo-glow"></div>
-          <h1>ReviewForge</h1>
+          <h1>MergeLens</h1>
           <p className="subtitle">AI-powered PR risk analysis</p>
         </div>
 
@@ -51,7 +51,7 @@ export default async function LoginPage({
             </div>
           ) : (
             <a href={githubLoginUrl()} className="btn-primary login-btn">
-              <Github size={20} />
+              <GitBranch size={20} />
               Continue with GitHub
             </a>
           )}

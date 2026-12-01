@@ -1,5 +1,5 @@
 import {
-  generateReviewForgeReport,
+  generateMergeLensReport,
   type AiReportGenerationResult
 } from "../ai/llm-client.js";
 import {
@@ -7,6 +7,11 @@ import {
   type ReportGenerationInput
 } from "../ai/prompt-builder.js";
 import type { AstReviewContext } from "../analysis/ast-review-context.js";
+import {
+  applyReviewInstructionsToFindings,
+  type MergeLensReviewConfig
+} from "../analysis/review-config.js";
+import { verifyAiCandidateFindings } from "../analysis/ai-candidate-verifier.js";
 import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 import {
   Prisma,
@@ -20,8 +25,9 @@ import {
   type RiskLevel
 } from "../generated/prisma/enums.js";
 import type {
-  PostOrUpdateReviewForgeCommentResult,
-  ReviewForgePrCommentInput
+  PostOrUpdateMergeLensCommentResult,
+  MergeLensAutofixResult,
+  MergeLensPrCommentInput
 } from "../github/pr-comment.service.js";
 import { prisma } from "../db/prisma.js";
 import type {
@@ -76,6 +82,18 @@ export type AnalysisPersistence = {
       data: Prisma.RiskFindingCreateManyInput[];
     }): Promise<unknown>;
   };
+  reviewFinding?: {
+    deleteMany(args: {
+      where: { analysisRunId: string };
+    }): Promise<unknown>;
+    createMany(args: {
+      data: Prisma.ReviewFindingCreateManyInput[];
+    }): Promise<unknown>;
+    findMany?(args: {
+      where: Prisma.ReviewFindingWhereInput;
+      select?: Prisma.ReviewFindingSelect;
+    }): Promise<Array<Pick<EvidenceFinding, "fingerprint">>>;
+  };
 };
 
 export type AnalysisExecutionContext = {
@@ -95,7 +113,9 @@ export type CompletedAnalysisResult = {
   reportJson?: Prisma.InputJsonValue;
   githubCommentId?: string;
   astReviewContext?: AstReviewContext;
+  reviewConfig?: MergeLensReviewConfig;
   evidenceFindings?: EvidenceFinding[];
+  autofixResult?: MergeLensAutofixResult;
 };
 
 export type SkippedAnalysisResult = {
@@ -118,11 +138,13 @@ export type AiReportGenerator = (
 ) => Promise<AiReportGenerationResult>;
 
 export type GitHubPrCommentPoster = (
-  input: ReviewForgePrCommentInput & {
+  input: MergeLensPrCommentInput & {
     owner: string;
     repo: string;
+    /** Stable for one webhook delivery; distinct manual rechecks get distinct claims. */
+    deliveryId?: string;
   }
-) => Promise<PostOrUpdateReviewForgeCommentResult>;
+) => Promise<PostOrUpdateMergeLensCommentResult>;
 
 export type ProcessPrAnalysisJobOptions = {
   payload: PrAnalysisJobPayload;
@@ -265,11 +287,119 @@ async function replaceRiskFindings(
   });
 }
 
+function toReviewFindingCreateManyInput(
+  analysisRunId: string,
+  finding: EvidenceFinding
+): Prisma.ReviewFindingCreateManyInput {
+  return {
+    analysisRunId,
+    code: finding.code,
+    severity: finding.severity,
+    category: finding.category,
+    title: finding.title,
+    description: finding.description,
+    impact: finding.impact,
+    path: finding.path,
+    line: finding.line,
+    evidence: finding.evidence,
+    recommendation: finding.recommendation,
+    suggestedPatch: finding.suggestedPatch,
+    agentPrompt: finding.agentPrompt,
+    fingerprint: finding.fingerprint,
+    confidence: finding.confidence,
+    source: finding.source ?? "deterministic"
+  };
+}
+
+async function replaceReviewFindings(
+  db: AnalysisPersistence,
+  analysisRunId: string,
+  findings: EvidenceFinding[] | undefined
+) {
+  if (findings === undefined) {
+    return;
+  }
+
+  if (!db.reviewFinding) {
+    return;
+  }
+
+  await db.reviewFinding.deleteMany({
+    where: {
+      analysisRunId
+    }
+  });
+
+  if (findings.length === 0) {
+    return;
+  }
+
+  await db.reviewFinding.createMany({
+    data: findings.map((finding) =>
+      toReviewFindingCreateManyInput(analysisRunId, finding)
+    )
+  });
+}
+
+async function getPreviousReviewFindingFingerprints(input: {
+  db: AnalysisPersistence;
+  analysisRunId: string;
+  pullRequestId: string;
+}) {
+  if (!input.db.reviewFinding?.findMany) {
+    return new Set<string>();
+  }
+
+  const previousFindings = await input.db.reviewFinding.findMany({
+    where: {
+      analysisRun: {
+        pullRequestId: input.pullRequestId,
+        // Findings persisted during a failed or unpublished run must not
+        // suppress future inline comments that were never posted.
+        status: AnalysisStatus.COMPLETED,
+        githubCommentId: { not: null },
+        id: {
+          not: input.analysisRunId
+        }
+      }
+    },
+    select: {
+      fingerprint: true
+    }
+  });
+
+  return new Set(previousFindings.map((finding) => finding.fingerprint));
+}
+
+function filterNewEvidenceFindings(
+  evidenceFindings: EvidenceFinding[] | undefined,
+  previousFingerprints: Set<string>
+) {
+  if (!evidenceFindings) {
+    return undefined;
+  }
+
+  return evidenceFindings.filter(
+    (finding) => !previousFingerprints.has(finding.fingerprint)
+  );
+}
+
 function buildAnalysisReportJson(
   risk: RiskAssessment,
   aiReport?: AiReportGenerationResult,
   astReviewContext?: AstReviewContext,
-  evidenceFindings?: EvidenceFinding[]
+  evidenceFindings?: EvidenceFinding[],
+  autofixResult?: MergeLensAutofixResult,
+  existingTestPaths: string[] = [],
+  reviewCoverage?: {
+    selectedFiles: number;
+    filesWithPatch: number;
+    filesWithoutPatch: number;
+    modelDiffSnippets: number;
+    specialistPassesCompleted: number;
+    aiFallback: boolean;
+    partial: boolean;
+  }
 ): Prisma.InputJsonValue {
   return {
     risk: {
@@ -279,12 +409,17 @@ function buildAnalysisReportJson(
       reasons: risk.reasons,
       metrics: risk.metrics
     },
+    ...(reviewCoverage ? { reviewCoverage } : {}),
+    existingTestPaths,
     ...(aiReport
       ? {
           report: aiReport.report,
           ai: {
             provider: aiReport.provider,
             isFallback: aiReport.isFallback,
+            ...(aiReport.candidateCritic ? {
+              candidateCritic: aiReport.candidateCritic
+            } : {}),
             ...(aiReport.specialistReviewPasses
               ? {
                   specialistReviewPasses:
@@ -308,6 +443,11 @@ function buildAnalysisReportJson(
       ? {
           evidenceFindings: evidenceFindings as unknown as Prisma.InputJsonValue
         }
+      : {}),
+    ...(autofixResult
+      ? {
+          autofix: autofixResult as unknown as Prisma.InputJsonValue
+        }
       : {})
   };
 }
@@ -327,7 +467,7 @@ export async function processPrAnalysisJob({
   payload,
   db = prisma,
   executor = defaultAnalysisExecutor,
-  reportGenerator = generateReviewForgeReport,
+  reportGenerator = generateMergeLensReport,
   commentPoster
 }: ProcessPrAnalysisJobOptions): Promise<ProcessPrAnalysisJobResult> {
   const repository = await db.repository.findUnique({
@@ -404,6 +544,24 @@ export async function processPrAnalysisJob({
     }
   });
 
+  // A delivery may have been queued before an uninstall, suspension or repo
+  // removal. Never run a queued worker on an inactive or superseded PR.
+  if (!repository.isActive || pullRequest.state !== "open" ||
+      pullRequest.headSha !== payload.headSha) {
+    const reason = !repository.isActive
+      ? "repository_inactive_before_analysis"
+      : "pull_request_not_current_before_analysis";
+    await db.analysisRun.update({
+      where: { id: analysisRun.id },
+      data: {
+        status: AnalysisStatus.SKIPPED,
+        errorMessage: reason,
+        completedAt: new Date()
+      }
+    });
+    return { status: "skipped", analysisRunId: analysisRun.id, reason };
+  }
+
   try {
     const result = await executor({
       payload,
@@ -435,14 +593,23 @@ export async function processPrAnalysisJob({
     }
 
     const riskAssessment =
-      result.risk ?? (result.fileChanges ? scoreRisk(result.fileChanges) : undefined);
+      result.risk ??
+      (result.fileChanges
+        ? scoreRisk(result.fileChanges, {
+            evidenceFindings: result.evidenceFindings
+          })
+        : undefined);
+    const previousReviewFindingFingerprints =
+      await getPreviousReviewFindingFingerprints({
+        db,
+        analysisRunId: analysisRun.id,
+        pullRequestId: pullRequest.id
+      });
 
     await replaceRiskFindings(db, analysisRun.id, riskAssessment?.findings);
-
-    const aiReport =
+    const reportInput =
       riskAssessment && result.fileChanges && !result.reportJson
-        ? await reportGenerator(
-            buildReportGenerationInput({
+        ? buildReportGenerationInput({
               repository,
               pullRequest,
               fileChanges: result.fileChanges,
@@ -451,15 +618,84 @@ export async function processPrAnalysisJob({
               astReviewContext: result.astReviewContext,
               evidenceFindings: result.evidenceFindings
             })
-          )
         : undefined;
+    const aiReport = reportInput ? await reportGenerator(reportInput) : undefined;
+
+    // Specialist model candidates are suggestions, not findings, until
+    // their file, hunk and quoted evidence match the exact changed line.
+    const lineValidatedAiFindings = result.fileChanges
+      ? verifyAiCandidateFindings({
+          fileChanges: result.fileChanges,
+          passes: aiReport?.specialistReviewPasses,
+          deterministicFindings: result.evidenceFindings
+        }).accepted
+      : [];
+    const rawEvidenceFindings = [
+      ...(result.evidenceFindings ?? []),
+      ...lineValidatedAiFindings
+    ];
+    const combinedEvidenceFindings = result.reviewConfig
+      ? applyReviewInstructionsToFindings(rawEvidenceFindings, result.reviewConfig)
+      : rawEvidenceFindings;
+    // A maintainer's scoped dismissal suppresses future GitHub noise, but we
+    // still persist the underlying evidence in analysis history for auditing.
+    const dismissalStore = db as typeof db & {
+      reviewFindingDismissal?: {
+        findMany(args: {
+          where: { repositoryId: string; pullRequestNumber: number };
+          select: { fingerprint: true };
+        }): Promise<Array<{ fingerprint: string }>>;
+      };
+    };
+    const dismissedFingerprints = new Set(
+      (await dismissalStore.reviewFindingDismissal?.findMany({
+        where: {
+          repositoryId: repository.id,
+          pullRequestNumber: pullRequest.number
+        },
+        select: { fingerprint: true }
+      }) ?? []).map((dismissal) => dismissal.fingerprint)
+    );
+    const publishableFindings = combinedEvidenceFindings.filter((finding) =>
+      !dismissedFingerprints.has(finding.fingerprint)
+    );
+    const selectedFiles = result.fileChanges?.length ?? 0;
+    const filesWithPatch = result.fileChanges?.filter(
+      (change) => Boolean(change.patch)
+    ).length ?? 0;
+    const filesWithoutPatch = selectedFiles - filesWithPatch;
+    const modelDiffSnippets = reportInput?.selectedDiffSnippets.length ?? 0;
+    const specialistPassesCompleted = aiReport?.specialistReviewPasses?.length ?? 0;
+    const reviewCoverage = {
+      selectedFiles,
+      filesWithPatch,
+      filesWithoutPatch,
+      modelDiffSnippets,
+      specialistPassesCompleted,
+      aiFallback: aiReport?.isFallback ?? true,
+      partial: filesWithoutPatch > 0 ||
+        modelDiffSnippets < selectedFiles ||
+        (aiReport?.isFallback ?? true) ||
+        specialistPassesCompleted < 3
+    };
+    await replaceReviewFindings(
+      db,
+      analysisRun.id,
+      result.evidenceFindings || lineValidatedAiFindings.length > 0
+        ? combinedEvidenceFindings
+        : undefined
+    );
 
     const updatedRun = await db.analysisRun.update({
       where: {
         id: analysisRun.id
       },
       data: {
-        status: AnalysisStatus.COMPLETED,
+        // A generated report isn't completed until publishing succeeds.
+        // A crash before GitHub acknowledgement must remain retryable.
+        status: commentPoster && riskAssessment && aiReport && !result.githubCommentId
+          ? AnalysisStatus.RUNNING
+          : AnalysisStatus.COMPLETED,
         riskScore: riskAssessment?.score ?? result.riskScore,
         riskLevel: riskAssessment?.level ?? result.riskLevel,
         reportJson:
@@ -469,7 +705,10 @@ export async function processPrAnalysisJob({
                 riskAssessment,
                 aiReport,
                 result.astReviewContext,
-                result.evidenceFindings
+                combinedEvidenceFindings,
+                result.autofixResult,
+                result.suggestedTests ?? [],
+                reviewCoverage
               )
             : undefined),
         githubCommentId: result.githubCommentId,
@@ -484,17 +723,56 @@ export async function processPrAnalysisJob({
       aiReport &&
       !result.githubCommentId
     ) {
+      // A newer synchronize event may have arrived while this job generated
+      // AI findings. Never publish an older analysis against the new PR head.
+      const latestPullRequest = await db.pullRequest.findUnique({
+        where: {
+          repositoryId_number: {
+            repositoryId: payload.repositoryId,
+            number: payload.pullRequestNumber
+          }
+        }
+      });
+      const latestRepository = await db.repository.findUnique({
+        where: { id: payload.repositoryId }
+      });
+      if (
+        !latestRepository?.isActive ||
+        !latestPullRequest ||
+        latestPullRequest.headSha !== payload.headSha ||
+        latestPullRequest.state !== "open"
+      ) {
+        await db.analysisRun.update({
+          where: { id: updatedRun.id },
+          data: {
+            status: AnalysisStatus.SKIPPED,
+            errorMessage: "pr_head_changed_before_publication"
+          }
+        });
+        return {
+          status: "skipped",
+          analysisRunId: updatedRun.id,
+          reason: "pr_head_changed_before_publication"
+        };
+      }
       try {
         const commentResult = await commentPoster({
           owner: repository.owner,
           repo: repository.name,
+          deliveryId: payload.deliveryId,
           repositoryId: repository.id,
           pullRequestNumber: pullRequest.number,
           headSha: payload.headSha,
           riskScore: riskAssessment.score,
           riskLevel: riskAssessment.level,
           report: aiReport.report,
-          evidenceFindings: result.evidenceFindings
+          evidenceFindings: publishableFindings,
+          inlineEvidenceFindings: filterNewEvidenceFindings(
+            publishableFindings,
+            previousReviewFindingFingerprints
+          ),
+          autofixResult: result.autofixResult,
+          requestedAction: payload.requestedAction
         });
 
         await db.analysisRun.update({

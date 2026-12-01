@@ -1,13 +1,14 @@
 import type { RiskLevel } from "../generated/prisma/enums.js";
-import type { ReviewForgeReport } from "../ai/report-schema.js";
+import type { MergeLensReport } from "../ai/report-schema.js";
 import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 import { fetchWithRateLimitRetry } from "./rate-limit.js";
 
-export const REVIEWFORGE_COMMENT_MARKER_PREFIX = "<!-- reviewforge:report";
+export const MERGELENS_COMMENT_MARKER_PREFIX = "<!-- mergelens:report";
 
 export type GitHubIssueComment = {
   id: number;
   body?: string | null;
+  user?: { login?: string; type?: string } | null;
 };
 
 export type GitHubIssueCommentClient = {
@@ -30,31 +31,52 @@ export type GitHubIssueCommentClient = {
   }): Promise<GitHubIssueComment>;
 };
 
-export type ReviewForgePrCommentInput = {
+export type MergeLensPrCommentInput = {
   repositoryId: string;
   pullRequestNumber: number;
   headSha: string;
   riskScore: number;
   riskLevel: RiskLevel;
-  report: ReviewForgeReport;
+  report: MergeLensReport;
   evidenceFindings?: EvidenceFinding[];
+  inlineEvidenceFindings?: EvidenceFinding[];
+  requestedAction?: "review" | "autofix";
+  autofixResult?: MergeLensAutofixResult;
 };
 
-export type PostOrUpdateReviewForgeCommentInput =
-  ReviewForgePrCommentInput & {
+export type MergeLensAutofixResult =
+  | {
+      status: "created";
+      branchName: string;
+      pullRequestUrl: string;
+      appliedFixCount: number;
+    }
+  | {
+      status: "skipped";
+      reason: string;
+      applicableFixCount: number;
+    }
+  | {
+      status: "failed";
+      reason: string;
+      applicableFixCount: number;
+    };
+
+export type PostOrUpdateMergeLensCommentInput =
+  MergeLensPrCommentInput & {
     owner: string;
     repo: string;
     client: GitHubIssueCommentClient;
   };
 
-export type PostReviewForgeCommentInput = PostOrUpdateReviewForgeCommentInput;
+export type PostMergeLensCommentInput = PostOrUpdateMergeLensCommentInput;
 
-export type PostOrUpdateReviewForgeCommentResult = {
-  action: "created" | "updated";
+export type PostOrUpdateMergeLensCommentResult = {
+  action: "created" | "updated" | "unchanged";
   commentId: string;
 };
 
-export type PostReviewForgeCommentResult = {
+export type PostMergeLensCommentResult = {
   action: "created";
   commentId: string;
 };
@@ -66,11 +88,11 @@ export type GitHubRestIssueCommentClientOptions = {
   fetchImpl?: typeof fetch;
 };
 
-export function createReviewForgeCommentMarker(input: {
+export function createMergeLensCommentMarker(input: {
   repositoryId: string;
   pullRequestNumber: number;
 }) {
-  return `${REVIEWFORGE_COMMENT_MARKER_PREFIX} repositoryId=${input.repositoryId} pr=${input.pullRequestNumber} -->`;
+  return `${MERGELENS_COMMENT_MARKER_PREFIX} repositoryId=${input.repositoryId} pr=${input.pullRequestNumber} -->`;
 }
 
 function renderList(items: string[]) {
@@ -83,35 +105,57 @@ function renderList(items: string[]) {
 
 function renderEvidenceFindings(findings: EvidenceFinding[] | undefined) {
   if (!findings || findings.length === 0) {
-    return "No evidence-backed defects were detected by static checks.";
+    return "No source-anchored issues were found in the analyzed changes. This does not establish complete coverage.";
   }
 
-  return findings
+  const aiNotice = findings.some((finding) => finding.source === "ai-line-validated")
+    ? "_AI suggestions are matched to changed lines, but underlying bug claims still need independent confirmation._\n\n"
+    : "";
+  return aiNotice + findings
     .map(
       (finding) =>
-        `- **${finding.severity.toUpperCase()} ${finding.title}** (${finding.path}:${finding.line})\n  - Evidence: \`${finding.evidence.replaceAll("`", "\\`")}\`\n  - Fix: ${finding.recommendation}`
+        `- **${finding.severity.toUpperCase()} - ${finding.category} - ${finding.title}** (${finding.path}:${finding.line})\n  - Problem: ${finding.description}\n  - Impact: ${finding.impact}\n  - Evidence: \`${finding.evidence.replaceAll("`", "\\`")}\`\n  - Fix: ${finding.recommendation}`
     )
     .join("\n");
 }
 
-export function renderReviewForgePrComment(input: ReviewForgePrCommentInput) {
-  const marker = createReviewForgeCommentMarker({
+function renderAutofixResult(result: MergeLensAutofixResult | undefined) {
+  if (!result) {
+    return "";
+  }
+
+  if (result.status === "created") {
+    return `\n### Autofix PR\nMergeLens applied ${result.appliedFixCount} safe fix${result.appliedFixCount === 1 ? "" : "es"} on branch \`${result.branchName}\`.\n\nAutofix PR: ${result.pullRequestUrl}\n`;
+  }
+
+  return `\n### Autofix Status\nMergeLens did not create an autofix branch: ${result.reason}\n`;
+}
+
+export function renderMergeLensPrComment(input: MergeLensPrCommentInput) {
+  const marker = createMergeLensCommentMarker({
     repositoryId: input.repositoryId,
     pullRequestNumber: input.pullRequestNumber
   });
   const shortSha = input.headSha.slice(0, 12);
+  const autofixNote =
+    input.requestedAction === "autofix"
+      ? "\n\n> Autofix requested, but remote autofix is disabled. MergeLens will not modify files, push branches, or open an autofix PR. Review the suggested fixes manually."
+      : "";
 
   return `${marker}
-## ReviewForge PR Analysis
+## MergeLens PR Analysis
 
 **Risk:** ${input.report.riskLevel} (${input.riskScore}/100)
 **Commit:** \`${shortSha}\`
+${autofixNote}
 
 ### Summary
 ${input.report.summary}
 
 ### Evidence-backed Findings
 ${renderEvidenceFindings(input.evidenceFindings)}
+
+${renderAutofixResult(input.autofixResult)}
 
 ### Main Risks
 ${renderList(input.report.mainRisks)}
@@ -134,35 +178,47 @@ ${renderList(input.report.suggestedImprovements)}
 ### Final Recommendation
 ${input.report.finalRecommendation}
 
-_Generated by ReviewForge from deterministic risk signals and structured AI report output._`;
+_Generated by MergeLens from deterministic risk signals and structured AI report output._`;
 }
 
-export function findExistingReviewForgeComment(
+export function findExistingMergeLensComment(
   comments: GitHubIssueComment[],
   marker: string
 ) {
-  return comments.find((comment) => comment.body?.includes(marker));
+  // Untrusted PR commenters can copy the hidden marker into their own text.
+  // Never attempt to PATCH a user-authored comment as the GitHub App.
+  const appComments = comments.filter((comment) =>
+    comment.user?.type === "Bot" &&
+    /mergelens[^/]*\[bot\]$/i.test(comment.user?.login ?? "") &&
+    comment.body?.startsWith(marker)
+  );
+  // Multiple legacy bot comments may exist after retried creates. Update only
+  // the latest matching one rather than reviving an obsolete older report.
+  return appComments.sort((left, right) => right.id - left.id)[0];
 }
 
-export async function postOrUpdateReviewForgeComment({
+export async function postOrUpdateMergeLensComment({
   owner,
   repo,
   client,
   ...commentInput
-}: PostOrUpdateReviewForgeCommentInput): Promise<PostOrUpdateReviewForgeCommentResult> {
-  const marker = createReviewForgeCommentMarker({
+}: PostOrUpdateMergeLensCommentInput): Promise<PostOrUpdateMergeLensCommentResult> {
+  const marker = createMergeLensCommentMarker({
     repositoryId: commentInput.repositoryId,
     pullRequestNumber: commentInput.pullRequestNumber
   });
-  const body = renderReviewForgePrComment(commentInput);
+  const body = renderMergeLensPrComment(commentInput);
   const comments = await client.listIssueComments({
     owner,
     repo,
     issueNumber: commentInput.pullRequestNumber
   });
-  const existingComment = findExistingReviewForgeComment(comments, marker);
+  const existingComment = findExistingMergeLensComment(comments, marker);
 
   if (existingComment) {
+    if (existingComment.body === body) {
+      return { action: "unchanged", commentId: String(existingComment.id) };
+    }
     const updatedComment = await client.updateIssueComment({
       owner,
       repo,
@@ -189,17 +245,17 @@ export async function postOrUpdateReviewForgeComment({
   };
 }
 
-export async function postReviewForgeComment({
+export async function postMergeLensComment({
   owner,
   repo,
   client,
   ...commentInput
-}: PostReviewForgeCommentInput): Promise<PostReviewForgeCommentResult> {
+}: PostMergeLensCommentInput): Promise<PostMergeLensCommentResult> {
   const createdComment = await client.createIssueComment({
     owner,
     repo,
     issueNumber: commentInput.pullRequestNumber,
-    body: renderReviewForgePrComment(commentInput)
+    body: renderMergeLensPrComment(commentInput)
   });
 
   return {
@@ -215,7 +271,7 @@ export class GitHubRestIssueCommentClient implements GitHubIssueCommentClient {
 
   constructor(private readonly options: GitHubRestIssueCommentClientOptions) {
     this.apiBaseUrl = options.apiBaseUrl ?? "https://api.github.com";
-    this.userAgent = options.userAgent ?? "ReviewForge";
+    this.userAgent = options.userAgent ?? "MergeLens";
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -299,10 +355,8 @@ export class GitHubRestIssueCommentClient implements GitHubIssueCommentClient {
     );
 
     if (!response.ok) {
-      const responseBody = await response.text();
-      throw new Error(
-        `GitHub comment API request failed: ${response.status} ${response.statusText} ${responseBody}`.trim()
-      );
+      // GitHub error bodies may echo submitted comment text or token-bearing URLs.
+      throw new Error("GitHub comment API request failed (HTTP " + response.status + ").");
     }
 
     return {

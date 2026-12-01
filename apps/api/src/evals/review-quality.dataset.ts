@@ -109,7 +109,8 @@ export const reviewQualityEvalDataset: ReviewQualityEvalCase[] = [
     expectedFindings: [
       { code: "NULL_STATE_ASSIGNMENT", path: "client/src/pages/Chat.tsx" }
     ],
-    unexpectedFindings: ["UNSAFE_ANY_ESCAPE"]
+    unexpectedFindings: ["UNSAFE_ANY_ESCAPE"],
+    expectedRiskLevel: "MEDIUM"
   },
   {
     id: "safe-parameterized-search",
@@ -162,5 +163,97 @@ export const reviewQualityEvalDataset: ReviewQualityEvalCase[] = [
     expectedFindings: [
       { code: "API_RESPONSE_CONTRACT_CHANGE", path: "server/routes.ts" }
     ]
+  },
+  {
+    id: "unsafe-redirect-from-query",
+    title: "Request-controlled redirect targets should be caught",
+    description:
+      "Redirects directly to a query parameter, creating an open redirect risk.",
+    changedFiles: [
+      {
+        filename: "server/routes.ts",
+        status: "modified",
+        additions: 4,
+        deletions: 0,
+        changes: 4,
+        patch: `@@ -10,6 +10,10 @@ export function registerRoutes(app) {
++  app.get("/login/callback", (req, res) => {
++    const next = req.query.next;
++    return res.redirect(req.query.next);
++  });`
+      }
+    ],
+    expectedFindings: [
+      { code: "UNSAFE_REDIRECT", path: "server/routes.ts" }
+    ],
+    unexpectedFindings: ["SQL_INJECTION"]
+  },
+  {
+    id: "permissive-cors-policy",
+    title: "Wildcard CORS configuration should be caught",
+    description: "Allows every browser origin to call the API.",
+    changedFiles: [
+      {
+        filename: "server/app.ts",
+        status: "modified",
+        additions: 3,
+        deletions: 0,
+        changes: 3,
+        patch: `@@ -2,6 +2,9 @@ import cors from "cors";
++app.use(cors({
++  origin: "*"
++}));`
+      }
+    ],
+    expectedFindings: [
+      { code: "PERMISSIVE_CORS", path: "server/app.ts" }
+    ]
+  },
+  {
+    id: "missing-await-on-save",
+    title: "Dropped await on async-looking side effects should be caught",
+    description:
+      "Starts a save operation and returns success before it can fail.",
+    changedFiles: [
+      {
+        filename: "server/routes.ts",
+        status: "modified",
+        additions: 5,
+        deletions: 1,
+        changes: 6,
+        patch: `@@ -18,7 +18,11 @@ export function registerRoutes(app) {
++  app.post("/api/orders", async (req, res) => {
++    const order = buildOrder(req.body);
++    saveOrder(order);
++    res.json({ ok: true });
++  });`
+      }
+    ],
+    expectedFindings: [
+      { code: "MISSING_AWAIT", path: "server/routes.ts" }
+    ]
+  },
+  {
+    id: "safe-awaited-save-and-relative-redirect",
+    title: "Awaited save and constant relative redirect should not be flagged",
+    description:
+      "Uses await for async side effects and redirects to a constant local path.",
+    changedFiles: [
+      {
+        filename: "server/routes.ts",
+        status: "modified",
+        additions: 5,
+        deletions: 0,
+        changes: 5,
+        patch: `@@ -18,6 +18,11 @@ export function registerRoutes(app) {
++  app.post("/api/orders", async (req, res) => {
++    const order = buildOrder(req.body);
++    await saveOrder(order);
++    return res.redirect("/orders");
++  });`
+      }
+    ],
+    expectedFindings: [],
+    unexpectedFindings: ["MISSING_AWAIT", "UNSAFE_REDIRECT"]
   }
 ];

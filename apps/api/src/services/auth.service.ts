@@ -9,9 +9,6 @@ const GITHUB_API_URL = "https://api.github.com";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 export type AuthPersistence = {
-  installation?: {
-    updateMany(args: unknown): Promise<{ count: number }>;
-  };
   user: {
     upsert(args: unknown): Promise<AuthUserRecord>;
   };
@@ -203,7 +200,7 @@ export async function fetchGitHubUserProfile(input: {
     headers: {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${input.accessToken}`,
-      "user-agent": "ReviewForge"
+      "user-agent": "MergeLens"
     }
   });
 
@@ -221,7 +218,7 @@ export async function fetchGitHubUserProfile(input: {
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${input.accessToken}`,
-        "user-agent": "ReviewForge"
+        "user-agent": "MergeLens"
       }
     });
 
@@ -268,35 +265,10 @@ export async function upsertGitHubUser(input: {
     }
   });
 
-  await db.installation?.updateMany({
-    where: {
-      userId: null,
-      OR: [
-        {
-          accountLogin: input.profile.login,
-          OR: [
-            {
-              accountType: "User"
-            },
-            {
-              accountType: null
-            }
-          ]
-        },
-        {
-          repositories: {
-            some: {
-              owner: input.profile.login
-            }
-          }
-        }
-      ]
-    },
-    data: {
-      userId: user.id
-    }
-  });
-
+  // Do not associate GitHub App installations by login alone: accounts can
+  // be renamed and repository ownership does not authorize a GitHub App.
+  // The OAuth callback synchronizes only personal installations after
+  // verifying GitHub's numeric account ID against this OAuth profile.
   return user;
 }
 

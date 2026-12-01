@@ -64,6 +64,9 @@ export async function createInstallationAccessToken(input: {
   fetchImpl?: typeof fetch;
   apiBaseUrl?: string;
 }) {
+  if (!Number.isSafeInteger(input.installationId) || input.installationId <= 0) {
+    throw new Error("Invalid GitHub installation ID");
+  }
   const fetchImpl = input.fetchImpl ?? fetch;
   const appJwt = input.appJwt ?? createGitHubAppJwt();
   const apiBaseUrl = input.apiBaseUrl ?? "https://api.github.com";
@@ -71,10 +74,12 @@ export async function createInstallationAccessToken(input: {
     `${apiBaseUrl}/app/installations/${input.installationId}/access_tokens`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${appJwt}`,
-        "user-agent": "ReviewForge",
+        "user-agent": "MergeLens",
         "x-github-api-version": "2022-11-28"
       }
     }
@@ -82,16 +87,37 @@ export async function createInstallationAccessToken(input: {
 
   if (!response.ok) {
     throw new Error(
-      `GitHub installation token request failed: ${response.status} ${response.statusText} ${await response.text()}`
+      "GitHub installation token request failed (HTTP " + response.status + ")"
     );
   }
 
-  const body = (await response.json()) as {
+  let rawBody: unknown;
+  try {
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("empty response");
+    const chunks: Buffer[] = [];
+    let bytesRead = 0;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytesRead += part.value.byteLength;
+      if (bytesRead > 8192) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("response too large");
+      }
+      chunks.push(Buffer.from(part.value));
+    }
+    rawBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new Error("GitHub installation token response invalid.");
+  }
+  const body = (rawBody ?? {}) as {
     token?: string;
     expires_at?: string;
   };
 
-  if (!body.token) {
+  if (typeof body.token !== "string" || body.token.length === 0 ||
+      body.token.length > 4096) {
     throw new Error("GitHub installation token response did not include a token.");
   }
 

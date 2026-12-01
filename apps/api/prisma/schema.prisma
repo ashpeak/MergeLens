@@ -58,6 +58,8 @@ model User {
   updatedAt     DateTime       @updatedAt @map("updated_at")
   installations Installation[]
   sessions      Session[]
+  byokCredentials ByokCredential[]
+  repositoryByokSelections RepositoryByokSelection[]
 
   @@map("users")
 }
@@ -105,6 +107,7 @@ model Repository {
   installation       Installation   @relation(fields: [installationId], references: [id], onDelete: Cascade)
   pullRequests       PullRequest[]
   webhookEvents      WebhookEvent[]
+  byokSelections     RepositoryByokSelection[]
 
   @@index([installationId])
   @@index([owner, name])
@@ -153,11 +156,32 @@ model WebhookEvent {
   createdAt        DateTime     @default(now()) @map("created_at")
   repository       Repository?  @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
   pullRequest      PullRequest? @relation(fields: [pullRequestId], references: [id], onDelete: SetNull)
+  enqueueIntent    AnalysisEnqueueIntent?
 
   @@index([githubEvent, action])
   @@index([repositoryId])
   @@index([pullRequestId])
   @@map("webhook_events")
+}
+
+/// Committed in the same transaction as webhook acceptance. Redis is only a delivery cache.
+model AnalysisEnqueueIntent {
+  id             String       @id @default(uuid()) @db.Uuid
+  deliveryId     String       @unique @map("delivery_id")
+  jobId          String       @map("job_id")
+  payload        Json
+  status         String       @default("pending")
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime     @default(now()) @map("next_attempt_at")
+  leaseToken     String?      @map("lease_token") @db.Uuid
+  leaseExpiresAt DateTime?    @map("lease_expires_at")
+  enqueuedAt     DateTime?    @map("enqueued_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  event          WebhookEvent @relation(fields: [deliveryId], references: [githubDeliveryId], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt, leaseExpiresAt], map: "analysis_enqueue_intents_pending_idx")
+  @@map("analysis_enqueue_intents")
 }
 
 model AnalysisRun {
@@ -179,6 +203,7 @@ model AnalysisRun {
   pullRequest         PullRequest          @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
   fileChanges         FileChange[]
   riskFindings        RiskFinding[]
+  reviewFindings      ReviewFinding[]
 
   @@unique([pullRequestId, headSha])
   @@index([pullRequestId])
@@ -228,3 +253,135 @@ model RiskFinding {
   @@map("risk_findings")
 }
 
+model ReviewFinding {
+  id             String      @id @default(uuid()) @db.Uuid
+  analysisRunId  String      @map("analysis_run_id") @db.Uuid
+  code           String
+  severity       String
+  category       String
+  title          String
+  description    String      @db.Text
+  impact         String      @db.Text
+  path           String
+  line           Int
+  evidence       String      @db.Text
+  recommendation String      @db.Text
+  suggestedPatch String?     @map("suggested_patch") @db.Text
+  agentPrompt    String      @map("agent_prompt") @db.Text
+  fingerprint    String
+  confidence     Float
+  source         String      @default("deterministic")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  analysisRun    AnalysisRun @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+
+  @@unique([analysisRunId, fingerprint])
+  @@index([analysisRunId])
+  @@index([fingerprint])
+  @@index([severity])
+  @@index([category])
+  @@index([path])
+  @@map("review_findings")
+}
+
+/// API keys are encrypted using AES-256-GCM before they enter the database.
+model ByokCredential {
+  id                   String      @id @default(uuid()) @db.Uuid
+  userId               String      @map("user_id") @db.Uuid
+  label                String
+  provider             String      @default("openai_compatible")
+  baseUrl              String      @map("base_url")
+  model                String
+  encryptedApiKey      String      @map("encrypted_api_key") @db.Text
+  keyIv                String      @map("key_iv")
+  keyTag               String      @map("key_tag")
+  createdAt            DateTime    @default(now()) @map("created_at")
+  updatedAt            DateTime    @updatedAt @map("updated_at")
+  user                 User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositorySelections RepositoryByokSelection[]
+
+  @@unique([id, userId])
+  @@index([userId])
+  @@map("byok_credentials")
+}
+
+/// Ownership is part of the credential FK so a cross-user selection is impossible.
+model RepositoryByokSelection {
+  userId       String         @map("user_id") @db.Uuid
+  repositoryId String         @map("repository_id") @db.Uuid
+  credentialId String         @map("credential_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repository   Repository     @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  credential   ByokCredential @relation(fields: [credentialId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([userId, repositoryId])
+  @@index([credentialId, userId])
+  @@map("repository_byok_selections")
+}
+
+/// Durable, token-fenced ownership for one GitHub publication per PR/SHA/kind.
+/// A recovered lease MUST reconcile the remote GitHub marker before any POST.
+model GitHubPublicationLease {
+  id                String    @id @default(uuid()) @db.Uuid
+  repositoryId      String    @map("repository_id") @db.Uuid
+  pullRequestNumber Int       @map("pull_request_number")
+  headSha           String    @map("head_sha") @db.VarChar(40)
+  kind              String    @db.VarChar(64)
+  status            String    @default("pending")
+  attempts          Int       @default(0)
+  leaseToken        String?   @map("lease_token") @db.Uuid
+  leaseExpiresAt    DateTime? @map("lease_expires_at")
+  retryAfter        DateTime  @default(now()) @map("retry_after")
+  remoteArtifactId  String?   @map("remote_artifact_id")
+  completedAt       DateTime? @map("completed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@unique([repositoryId, pullRequestNumber, headSha, kind], map: "github_pub_unique_key")
+  @@index([status, retryAfter, leaseExpiresAt], map: "github_pub_recovery_idx")
+  @@map("github_publication_leases")
+}
+
+/// A repo/PR-specific dismissal remains in force across reanalysis runs.
+/// Fingerprints are exact opaque keys, not executable instructions.
+model ReviewFindingDismissal {
+  id                String   @id @default(uuid()) @db.Uuid
+  repositoryId      String   @map("repository_id") @db.Uuid
+  pullRequestNumber Int      @map("pull_request_number")
+  fingerprint       String   @db.VarChar(200)
+  dismissedBy       String   @map("dismissed_by") @db.VarChar(100)
+  sourceCommentId   String   @map("source_comment_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([repositoryId, pullRequestNumber, fingerprint], map: "review_dismissal_unique_key")
+  @@index([repositoryId, pullRequestNumber], map: "review_dismissal_scope_idx")
+  @@map("review_finding_dismissals")
+}
+
+/// Durable response intent: a GitHub timeout cannot silently lose a reply.
+/// The worker must reconcile its bot-authored marker before a retry POST.
+model ReviewFeedbackReply {
+  id                String    @id @default(uuid()) @db.Uuid
+  deliveryId        String    @unique @map("delivery_id")
+  repositoryId      String    @map("repository_id") @db.Uuid
+  githubInstallationId BigInt  @map("github_installation_id")
+  owner             String    @db.VarChar(100)
+  repo              String    @db.VarChar(100)
+  pullRequestNumber Int       @map("pull_request_number")
+  kind              String    @db.VarChar(16)
+  fingerprint       String    @db.VarChar(200)
+  replyBody         String    @map("reply_body") @db.Text
+  status            String    @default("pending")
+  attempts          Int       @default(0)
+  leaseToken        String?   @map("lease_token") @db.Uuid
+  leaseExpiresAt    DateTime? @map("lease_expires_at")
+  retryAfter        DateTime  @default(now()) @map("retry_after")
+  githubReplyId     String?   @map("github_reply_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, retryAfter, leaseExpiresAt], map: "review_feedback_reply_recovery_idx")
+  @@map("review_feedback_replies")
+}

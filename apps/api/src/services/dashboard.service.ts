@@ -7,16 +7,19 @@ import type {
   DashboardHomeDto,
   DashboardOverviewDto,
   DashboardPullRequestDto,
+  DashboardReviewCoverageDto,
   DashboardRepositoryDto,
   DashboardReport,
+  DashboardReviewFindingDto,
+  DashboardResolvedFindingDto,
   DashboardRiskFindingDto,
   DashboardRiskLevel,
   DashboardTestRecommendationDto
-} from "@reviewforge/shared";
+} from "@mergelens/shared";
 
 import { prisma } from "../db/prisma.js";
 import { AnalysisStatus, RiskLevel } from "../generated/prisma/enums.js";
-import { reviewForgeReportSchema } from "../ai/report-schema.js";
+import { mergeLensReportSchema } from "../ai/report-schema.js";
 
 export type DashboardPersistence = Pick<
   typeof prisma,
@@ -98,9 +101,37 @@ function parseDashboardReport(reportJson: unknown): DashboardReport | null {
     "report" in reportJson
       ? (reportJson as { report?: unknown }).report
       : reportJson;
-  const parsedReport = reviewForgeReportSchema.safeParse(reportCandidate);
+  const parsedReport = mergeLensReportSchema.safeParse(reportCandidate);
 
   return parsedReport.success ? parsedReport.data : null;
+}
+
+function parseReviewCoverage(reportJson: unknown): DashboardReviewCoverageDto | null {
+  if (!reportJson || typeof reportJson !== "object" ||
+      !("reviewCoverage" in reportJson)) return null;
+  const value = reportJson.reviewCoverage;
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const numericFields = [
+    "selectedFiles", "filesWithPatch", "filesWithoutPatch",
+    "modelDiffSnippets", "specialistPassesCompleted"
+  ] as const;
+  if (numericFields.some((field) =>
+    typeof record[field] !== "number" ||
+    !Number.isSafeInteger(record[field]) ||
+    (record[field] as number) < 0
+  )) return null;
+  if (typeof record.aiFallback !== "boolean" ||
+      typeof record.partial !== "boolean") return null;
+  return {
+    selectedFiles: record.selectedFiles as number,
+    filesWithPatch: record.filesWithPatch as number,
+    filesWithoutPatch: record.filesWithoutPatch as number,
+    modelDiffSnippets: record.modelDiffSnippets as number,
+    specialistPassesCompleted: record.specialistPassesCompleted as number,
+    aiFallback: record.aiFallback,
+    partial: record.partial
+  };
 }
 
 function mapAnalysisSummary(analysis: {
@@ -197,7 +228,7 @@ export async function getDashboardOverview(
     analysisCount,
     completedAnalysisCount,
     failedAnalysisCount,
-    riskGroups
+    latestCompletedPerPr
   ] = await Promise.all([
     db.repository.count({
       where: repositoryWhere(scope)
@@ -222,24 +253,24 @@ export async function getDashboardOverview(
         }
       })
     }),
-    db.analysisRun.groupBy({
-      by: ["riskLevel"],
+    // A PR with many historical reviews must count only once in the current
+    // risk distribution, not once for every old commit and manual rerun.
+    db.analysisRun.findMany({
       where: analysisRunWhere(scope, {
-        riskLevel: {
-          not: null
-        }
+        status: AnalysisStatus.COMPLETED,
+        riskLevel: { not: null }
       }),
-      _count: {
-        _all: true
-      }
+      distinct: ["pullRequestId"],
+      orderBy: [{ completedAt: "desc" }, { createdAt: "desc" }],
+      select: { riskLevel: true }
     })
   ]);
 
   const riskCounts = createEmptyRiskCounts();
 
-  for (const group of riskGroups) {
-    if (group.riskLevel) {
-      riskCounts[group.riskLevel as DashboardRiskLevel] = group._count._all;
+  for (const analysis of latestCompletedPerPr) {
+    if (analysis.riskLevel && analysis.riskLevel in riskCounts) {
+      riskCounts[analysis.riskLevel as DashboardRiskLevel] += 1;
     }
   }
 
@@ -414,6 +445,44 @@ function mapRiskFinding(finding: {
   };
 }
 
+function mapReviewFinding(finding: {
+  id: string;
+  code: string;
+  severity: string;
+  category: string;
+  title: string;
+  description: string;
+  impact: string;
+  path: string;
+  line: number;
+  evidence: string;
+  recommendation: string;
+  suggestedPatch: string | null;
+  agentPrompt: string;
+  fingerprint: string;
+  confidence: number;
+  source: string;
+}): DashboardReviewFindingDto {
+  return {
+    id: finding.id,
+    code: finding.code,
+    severity: finding.severity,
+    category: finding.category,
+    title: finding.title,
+    description: finding.description,
+    impact: finding.impact,
+    path: finding.path,
+    line: finding.line,
+    evidence: finding.evidence,
+    recommendation: finding.recommendation,
+    suggestedPatch: finding.suggestedPatch,
+    agentPrompt: finding.agentPrompt,
+    fingerprint: finding.fingerprint,
+    confidence: finding.confidence,
+    source: finding.source
+  };
+}
+
 
 export async function getDashboardAnalysisDetail(
   analysisId: string,
@@ -441,6 +510,19 @@ export async function getDashboardAnalysisDetail(
         orderBy: {
           createdAt: "asc"
         }
+      },
+      reviewFindings: {
+        orderBy: [
+          {
+            severity: "asc"
+          },
+          {
+            path: "asc"
+          },
+          {
+            line: "asc"
+          }
+        ]
       }
     }
   });
@@ -449,17 +531,110 @@ export async function getDashboardAnalysisDetail(
     return null;
   }
 
+  const report = parseDashboardReport(analysis.reportJson);
+  // Compare with the previous *completed* scan for the same authorized PR.
+  // Fingerprints survive line movement. This is a dashboard inference, not
+  // GitHub thread resolution or proof a vanished bug was truly fixed.
+  const previousRuns = analysis.completedAt
+    ? await db.analysisRun.findMany({
+        where: {
+          pullRequestId: analysis.pullRequest.id,
+          id: { not: analysis.id },
+          status: AnalysisStatus.COMPLETED,
+          completedAt: { lt: analysis.completedAt }
+        },
+        orderBy: { completedAt: "desc" },
+        take: 1,
+        select: {
+          id: true,
+          reviewFindings: {
+            select: {
+              fingerprint: true,
+              title: true,
+              path: true,
+              line: true,
+              severity: true
+            }
+          }
+        }
+      })
+    : [];
+  const previousFindings = previousRuns[0]?.reviewFindings ?? [];
+  const dismissedStore = db as typeof db & {
+    reviewFindingDismissal?: {
+      findMany(args: {
+        where: { repositoryId: string; pullRequestNumber: number };
+        select: { fingerprint: true };
+      }): Promise<Array<{ fingerprint: string }>>;
+    };
+  };
+  const dismissedFingerprints = new Set(
+    (await dismissedStore.reviewFindingDismissal?.findMany({
+      where: {
+        repositoryId: analysis.pullRequest.repositoryId,
+        pullRequestNumber: analysis.pullRequest.number
+      },
+      select: { fingerprint: true }
+    }) ?? []).map((row) => row.fingerprint)
+  );
+  const previousFingerprints = new Set(previousFindings.map((finding) =>
+    finding.fingerprint));
+  const currentFingerprints = new Set(analysis.reviewFindings.map((finding) =>
+    finding.fingerprint));
+  const resolvedFindings: DashboardResolvedFindingDto[] = previousFindings
+    .filter((finding) => !currentFingerprints.has(finding.fingerprint))
+    .map((finding) => ({
+      fingerprint: finding.fingerprint,
+      title: finding.title,
+      path: finding.path,
+      lastKnownLine: finding.line,
+      severity: finding.severity
+    }));
+  const reportObject = analysis.reportJson && typeof analysis.reportJson === "object"
+    ? analysis.reportJson as Record<string, unknown>
+    : null;
+  // New runs store actual discovered test files separately from model text,
+  // which may invent plausible but nonexistent filenames.
+  const discoveredTestPaths = reportObject?.existingTestPaths;
+  const testRecommendations: DashboardTestRecommendationDto[] =
+    Array.isArray(discoveredTestPaths)
+      ? discoveredTestPaths
+          .filter((testPath): testPath is string =>
+            typeof testPath === "string" && testPath.length > 0)
+          .map((testPath, index) => ({
+            id: "existing-test-" + index,
+            testPath,
+            reason: "File found in the reviewed checkout; relevance inferred from filename/path.",
+            confidence: "existing file"
+          }))
+      : report?.suggestedTests.map((testPath, index) => ({
+          id: "report-suggestion-" + index,
+          testPath,
+          reason: "Suggested by the review report; file existence is not verified.",
+          confidence: "unverified"
+        })) ?? [];
+
   return {
     ...mapAnalysisListItem(analysis),
     baseSha: analysis.baseSha,
-    report: parseDashboardReport(analysis.reportJson),
+    report,
     reportJson: analysis.reportJson,
+    reviewCoverage: parseReviewCoverage(analysis.reportJson),
     errorMessage: analysis.errorMessage,
     startedAt: toIso(analysis.startedAt),
     failedAt: toIso(analysis.failedAt),
     fileChanges: analysis.fileChanges.map(mapFileChange),
     riskFindings: analysis.riskFindings.map(mapRiskFinding),
-    testRecommendations: []
+    reviewFindings: analysis.reviewFindings.map((finding) => ({
+      ...mapReviewFinding(finding),
+      lifecycle: dismissedFingerprints.has(finding.fingerprint)
+        ? "dismissed" as const
+        : previousFingerprints.has(finding.fingerprint)
+          ? "existing" as const
+          : "new" as const
+    })),
+    resolvedFindings,
+    testRecommendations
   };
 }
 

@@ -15,11 +15,17 @@ import {
   verifyOAuthState,
   type AuthPersistence
 } from "../services/auth.service.js";
+import {
+  synchronizePersonalGitHubInstallations,
+  type PersonalInstallationSyncStore
+} from "../services/github-installation-sync.service.js";
 
-const OAUTH_STATE_COOKIE_NAME = "reviewforge_oauth_state";
+const OAUTH_STATE_COOKIE_NAME = "mergelens_oauth_state";
 
 export type AuthRouteOptions = {
   db?: AuthPersistence;
+  installationSyncDb?: PersonalInstallationSyncStore;
+  syncPersonalInstallations?: typeof synchronizePersonalGitHubInstallations;
   fetchImpl?: typeof fetch;
   githubClientId?: string;
   githubClientSecret?: string;
@@ -156,6 +162,17 @@ export async function registerAuthRoutes(
         profile,
         db: options.db
       });
+      try {
+        await (options.syncPersonalInstallations ?? synchronizePersonalGitHubInstallations)({
+          profile,
+          userId: user.id,
+          db: options.installationSyncDb
+        });
+      } catch {
+        // A temporary GitHub outage must not prevent OAuth login. A later
+        // login retries discovery; never expose GitHub tokens/errors in logs.
+        request.log.warn("Personal GitHub App installation synchronization deferred.");
+      }
       const session = await createSession({
         userId: user.id,
         db: options.db

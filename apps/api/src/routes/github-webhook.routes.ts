@@ -72,7 +72,8 @@ export async function registerGithubWebhookRoutes(
         eventName,
         payload: request.body,
         db: options.db,
-        queue: options.queue
+        queue: options.queue,
+        verifyCommentPermission: options.verifyCommentPermission
       });
 
       return reply.code(202).send(result);

@@ -69,4 +69,46 @@ describe("GitHub App auth", () => {
       })
     );
   });
+  it("rejects invalid installation IDs without an external request", async () => {
+    const fetchImpl = vi.fn();
+    await expect(createInstallationAccessToken({
+      installationId: 0,
+      appJwt: "app-jwt",
+      fetchImpl
+    })).rejects.toThrow("Invalid GitHub installation ID");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("does not include raw GitHub error bodies or status text in thrown errors", async () => {
+    const secret = "secret-credential-from-upstream-error";
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ message: "Authorization " + secret }),
+      { status: 403, statusText: "response-" + secret }
+    ));
+    const call = createInstallationAccessToken({
+      installationId: 42,
+      appJwt: "app-jwt",
+      fetchImpl
+    });
+    await expect(call).rejects.toThrow("GitHub installation token request failed (HTTP 403)");
+    await expect(call).rejects.not.toThrow(secret);
+    const options = fetchImpl.mock.calls[0]?.[1];
+    expect(options.redirect).toBe("error");
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("rejects invalid JSON and missing credentials with a sanitized error", async () => {
+    for (const body of [
+      "{private-token-example",
+      JSON.stringify({ nope: "test" }),
+      JSON.stringify({ token: "t".repeat(12000) })
+    ]) {
+      const fetchImpl = vi.fn().mockResolvedValue(new Response(body, { status: 201 }));
+      await expect(createInstallationAccessToken({
+        installationId: 42,
+        appJwt: "app-jwt",
+        fetchImpl
+      })).rejects.toThrow(/GitHub installation token response/);
+    }
+  });
 });

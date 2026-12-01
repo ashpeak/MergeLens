@@ -2,16 +2,16 @@ import { z } from "zod";
 
 import { RiskLevel } from "../generated/prisma/enums.js";
 
-export const reviewForgeReportRiskLevels = [
+export const mergeLensReportRiskLevels = [
   "Low",
   "Medium",
   "High",
   "Critical"
 ] as const;
 
-export const reviewForgeReportSchema = z.object({
+export const mergeLensReportSchema = z.object({
   summary: z.string().min(1),
-  riskLevel: z.enum(reviewForgeReportRiskLevels),
+  riskLevel: z.enum(mergeLensReportRiskLevels),
   mainRisks: z.array(z.string().min(1)),
   affectedModules: z.array(z.string().min(1)),
   suggestedTests: z.array(z.string().min(1)),
@@ -21,10 +21,10 @@ export const reviewForgeReportSchema = z.object({
   finalRecommendation: z.string().min(1)
 });
 
-export type ReviewForgeReport = z.infer<typeof reviewForgeReportSchema>;
-export type ReviewForgeReportRiskLevel = ReviewForgeReport["riskLevel"];
+export type MergeLensReport = z.infer<typeof mergeLensReportSchema>;
+export type MergeLensReportRiskLevel = MergeLensReport["riskLevel"];
 
-export function toReportRiskLevel(level: RiskLevel): ReviewForgeReportRiskLevel {
+export function toReportRiskLevel(level: RiskLevel): MergeLensReportRiskLevel {
   switch (level) {
     case RiskLevel.LOW:
       return "Low";
@@ -51,10 +51,10 @@ export function fromReportRiskLevel(level: string): RiskLevel {
   }
 }
 
-export function validateReviewForgeReport(
+export function validateMergeLensReport(
   report: unknown
-): ReviewForgeReport {
-  return reviewForgeReportSchema.parse(report);
+): MergeLensReport {
+  return mergeLensReportSchema.parse(report);
 }
 
 export function createFallbackReport(input: {
@@ -63,7 +63,7 @@ export function createFallbackReport(input: {
   affectedModules: string[];
   suggestedTests: string[];
   errorMessage?: string;
-}): ReviewForgeReport {
+}): MergeLensReport {
   const mainRisks =
     input.riskReasons.length > 0
       ? input.riskReasons
@@ -81,8 +81,8 @@ export function createFallbackReport(input: {
 
   return {
     summary: input.errorMessage
-      ? `ReviewForge generated a deterministic fallback report because AI report generation failed: ${input.errorMessage}`
-      : "ReviewForge generated a deterministic fallback report from parsed diff and risk signals.",
+      ? `MergeLens generated a deterministic fallback report because AI report generation failed: ${input.errorMessage}`
+      : "MergeLens generated a deterministic fallback report from parsed diff and risk signals.",
     riskLevel: toReportRiskLevel(input.riskLevel),
     mainRisks,
     affectedModules,

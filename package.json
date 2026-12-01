@@ -1,5 +1,5 @@
 {
-  "name": "reviewforge",
+  "name": "mergelens",
   "version": "0.1.0",
   "private": true,
   "description": "AI-powered GitHub PR risk analysis and code review intelligence platform.",
@@ -14,14 +14,14 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "db:deploy": "npm run db:deploy --workspace @reviewforge/api",
-    "db:generate": "npm run db:generate --workspace @reviewforge/api",
-    "db:migrate": "npm run db:migrate --workspace @reviewforge/api",
-    "db:studio": "npm run db:studio --workspace @reviewforge/api",
+    "db:deploy": "npm run db:deploy --workspace @mergelens/api",
+    "db:generate": "npm run db:generate --workspace @mergelens/api",
+    "db:migrate": "npm run db:migrate --workspace @mergelens/api",
+    "db:studio": "npm run db:studio --workspace @mergelens/api",
     "dev": "npm run dev --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "worker": "npm run worker --workspace @reviewforge/api"
+    "worker": "npm run worker --workspace @mergelens/api"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

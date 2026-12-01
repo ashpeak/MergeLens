@@ -59,7 +59,7 @@ function incrementCount(counts: Map<string, number>, key: string) {
 function evaluateCase(evalCase: ReviewQualityEvalCase): ReviewQualityEvalCaseResult {
   const fileChanges = parseGitHubChangedFiles(evalCase.changedFiles);
   const evidenceFindings = buildEvidenceFindings({ fileChanges });
-  const risk = scoreRisk(fileChanges);
+  const risk = scoreRisk(fileChanges, { evidenceFindings });
   const expectedCounts = new Map<string, number>();
   const missingFindings: ExpectedFinding[] = [];
   const unexpectedFindings: string[] = [];

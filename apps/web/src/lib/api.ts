@@ -1,7 +1,12 @@
 import type {
   DashboardAnalysisDetailDto,
   DashboardHomeDto
-} from "@reviewforge/shared";
+} from "@mergelens/shared";
+import {
+  demoAnalysisId,
+  getDemoDashboardHome as offlineDemoDashboardHome,
+  getDemoAnalysisDetail as offlineDemoAnalysisDetail
+} from "@mergelens/shared";
 
 const apiBaseUrl =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
@@ -45,7 +50,11 @@ export async function getDashboardHome(cookieHeader?: string) {
 }
 
 export async function getDemoDashboardHome() {
-  return fetchJson<DashboardHomeDto>("/api/demo/dashboard");
+  try {
+    return await fetchJson<DashboardHomeDto>("/api/demo/dashboard");
+  } catch {
+    return offlineDemoDashboardHome();
+  }
 }
 
 export function dashboardHasData(home: DashboardHomeDto) {
@@ -60,7 +69,14 @@ export async function getAnalysisDetail(analysisId: string, cookieHeader?: strin
 }
 
 export async function getDemoAnalysisDetail(analysisId: string) {
-  return fetchJson<DashboardAnalysisDetailDto>(
-    `/api/demo/dashboard/analyses/${analysisId}`
-  );
+  // This public fixture route supports exactly one known synthetic analysis.
+  // Reject unknown identifiers before any network or streaming work.
+  if (analysisId !== demoAnalysisId) return null;
+  try {
+    return await fetchJson<DashboardAnalysisDetailDto>(
+      "/api/demo/dashboard/analyses/" + encodeURIComponent(analysisId)
+    );
+  } catch {
+    return offlineDemoAnalysisDetail(analysisId);
+  }
 }

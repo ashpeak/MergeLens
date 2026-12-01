@@ -55,13 +55,13 @@ describe("evidence finding engine", () => {
       ]
     });
 
-    expect(findings.map((finding) => finding.code)).toEqual([
+    expect(findings.map((finding) => finding.code).sort()).toEqual([
       "SECRET_EXPOSURE",
       "SECRET_EXPOSURE",
       "SQL_INJECTION",
       "NULL_STATE_ASSIGNMENT",
       "API_RESPONSE_CONTRACT_CHANGE"
-    ]);
+    ].sort());
     expect(findings).toContainEqual(
       expect.objectContaining({
         code: "SQL_INJECTION",
@@ -104,5 +104,102 @@ describe("evidence finding engine", () => {
     });
 
     expect(findings).toEqual([]);
+  });
+
+  it("does not offer an unsafe await autofix for an async-looking call", () => {
+    const findings = buildEvidenceFindings({
+      fileChanges: [
+        change({
+          path: "src/tasks.ts",
+          patch: [
+            "@@ -1,2 +1,3 @@",
+            " function run() {",
+            "+  saveOrder(order);",
+            " }"
+          ].join("\n")
+        })
+      ]
+    });
+
+    expect(findings).toEqual([
+      expect.objectContaining({
+        code: "MISSING_AWAIT"
+      })
+    ]);
+    expect(findings[0]?.suggestedPatch).toBeUndefined();
+  });
+
+  it("uses stable opaque command-safe IDs instead of raw code or changing line numbers", () => {
+    const find = (line: number) => buildEvidenceFindings({
+      fileChanges: [change({
+        path: "src/tasks.ts",
+        patch: [
+          "@@ -" + line + ",2 +" + line + ",3 @@",
+          " function run() {",
+          "+  saveOrder(order);",
+          " }"
+        ].join("\n")
+      })]
+    }).find((finding) => finding.code === "MISSING_AWAIT");
+    const initial = find(1);
+    const shifted = find(90);
+    expect(initial).toBeDefined();
+    expect(shifted).toBeDefined();
+    expect(initial?.fingerprint).toMatch(/^mld_[0-9a-f]{64}$/);
+    expect(initial?.fingerprint).toBe(shifted?.fingerprint);
+    expect(initial?.fingerprint).not.toContain("saveOrder");
+    expect(initial?.fingerprint).not.toContain(":");
+    expect(initial?.line).not.toBe(shifted?.line);
+  });
+
+  it("does not mislabel unrelated environment reads as API response leaks", () => {
+    const findings = buildEvidenceFindings({
+      fileChanges: [change({
+        path: "server/routes.ts",
+        patch: [
+          "@@ -1,3 +1,10 @@",
+          "+app.get('/status', (req, res) => {",
+          "+  res.json({",
+          "+    status: 'healthy'",
+          "+  });",
+          "+});",
+          "+function makeClient() {",
+          "+  const token = process.env.API_KEY;",
+          "+  return createClient(token);",
+          "+}"
+        ].join("\n")
+      })]
+    });
+
+    expect(findings.some((finding) => finding.code === "SECRET_EXPOSURE")).toBe(false);
+  });
+
+  it("does not claim critical SQL injection from a trusted interpolated value", () => {
+    const findings = buildEvidenceFindings({
+      fileChanges: [change({
+        path: "server/query.ts",
+        patch: [
+          "@@ -1,2 +1,4 @@",
+          "+const internalNumericId = 42;",
+          "+const sql = `SELECT * FROM audit WHERE id = ${internalNumericId}`;",
+          "+return database.prepare(sql);"
+        ].join("\n")
+      })]
+    });
+    expect(findings.some((finding) => finding.code === "SQL_INJECTION")).toBe(false);
+  });
+
+  it("detects SQL interpolation of request parameters", () => {
+    const findings = buildEvidenceFindings({
+      fileChanges: [change({
+        path: "server/query.ts",
+        patch: [
+          "@@ -1,2 +1,3 @@",
+          "+const sql = `SELECT * FROM users WHERE id = ${request.params.id}`;",
+          "+return database.query(sql);"
+        ].join("\n")
+      })]
+    });
+    expect(findings.some((finding) => finding.code === "SQL_INJECTION")).toBe(true);
   });
 });

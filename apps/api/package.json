@@ -1,13 +1,12 @@
 {
-  "name": "@reviewforge/api",
+  "name": "@mergelens/api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run clean && prisma generate && tsc -p tsconfig.json",
-    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "node scripts/safe-prisma-generate.cjs && tsc -p tsconfig.json",
     "db:deploy": "prisma migrate deploy",
-    "db:generate": "prisma generate",
+    "db:generate": "node scripts/safe-prisma-generate.cjs",
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio",
     "dev": "tsx watch src/server.ts",
@@ -16,13 +15,13 @@
     "worker:start": "node dist/workers/pr-analysis.worker.js",
     "eval:quality": "tsx src/evals/run-review-quality-eval.ts",
     "test": "vitest run",
-    "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit"
+    "typecheck": "node scripts/safe-prisma-generate.cjs && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@google/genai": "^2.11.0",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
-    "@reviewforge/shared": "0.1.0",
+    "@mergelens/shared": "0.1.0",
     "bullmq": "^5.80.0",
     "dotenv": "^17.4.2",
     "fastify": "^5.10.0",

@@ -91,7 +91,7 @@ describe("dashboard routes", () => {
       method: "GET",
       url: "/api/dashboard/analyses/missing",
       headers: {
-        cookie: "reviewforge_session=test-token"
+        cookie: "mergelens_session=test-token"
       }
     });
 

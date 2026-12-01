@@ -16,13 +16,14 @@ const envSchema = z.object({
   GITHUB_CLIENT_ID: z.string().optional().default(""),
   GITHUB_CLIENT_SECRET: z.string().optional().default(""),
   SESSION_SECRET: z.string().optional().default(""),
+  BYOK_ENCRYPTION_KEY: z.string().optional().default(""),
   LLM_PROVIDER: z
     .enum(["mock", "vertex", "gemini", "openai", "anthropic"])
     .default("mock"),
   GEMINI_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
   ANTHROPIC_API_KEY: z.string().optional().default(""),
-  GOOGLE_CLOUD_PROJECT: z.string().optional().default("project-demo-500016"),
+  GOOGLE_CLOUD_PROJECT: z.string().optional().default(""),
   GOOGLE_CLOUD_LOCATION: z.string().optional().default("global"),
   GOOGLE_GENAI_MODEL: z.string().optional().default("gemini-2.5-pro"),
   VERTEX_AI_PROJECT_ID: z.string().optional().default(""),
@@ -43,4 +44,3 @@ if (!parsedEnv.success) {
 }
 
 export const env = parsedEnv.data;
-

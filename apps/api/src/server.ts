@@ -1,11 +1,22 @@
 import { env } from "./config/env.js";
 import { buildApp } from "./app.js";
+import {
+  closeAnalysisQueue,
+  startAnalysisOutboxRecovery
+} from "./queues/analysis.queue.js";
+import { startReviewFeedbackRecovery } from "./services/review-feedback-recovery.js";
 
 const app = await buildApp();
+// Recover committed enqueue intents even when no new webhook arrives.
+const outboxRecovery = startAnalysisOutboxRecovery();
+const feedbackRecovery = startReviewFeedbackRecovery();
 
 const shutdown = async (signal: NodeJS.Signals) => {
   app.log.info({ signal }, "Shutting down API server");
+  await outboxRecovery.stop();
+  await feedbackRecovery.stop();
   await app.close();
+  await closeAnalysisQueue();
   process.exit(0);
 };
 
@@ -19,5 +30,9 @@ try {
   });
 } catch (error) {
   app.log.error(error);
+  await outboxRecovery.stop();
+  await feedbackRecovery.stop();
+  await app.close();
+  await closeAnalysisQueue();
   process.exit(1);
 }

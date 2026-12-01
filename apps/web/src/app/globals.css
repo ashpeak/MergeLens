@@ -327,6 +327,31 @@ td span {
   display: block;
 }
 
+.list-item details {
+  margin-top: 12px;
+}
+
+.list-item summary {
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.list-item pre {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
 .list-item-meta {
   display: flex;
   align-items: center;
@@ -689,3 +714,54 @@ td span {
     padding: 32px 24px;
   }
 }
+
+/* Dashboard overview refinements: specific to the authenticated/demo workspace. */
+.dashboard-shell { width: min(1320px, calc(100% - 48px)); }
+.dashboard-header { align-items: center; padding: 8px 0 17px; }
+.dashboard-header h1 { font-size: clamp(29px, 3.1vw, 39px); line-height: 1.2; letter-spacing: -.05em; }
+.dashboard-title-mark { color: #9a9aa4; font-weight: 400; font-size: .58em; letter-spacing: -.025em; }
+.dashboard-subtitle { font-size: 12px; color: #8b8b96; margin: 12px 0 0; line-height: 1.7; max-width: 540px; }
+.dashboard-actions { align-self: flex-start; }
+.dashboard-summary { gap: 14px; margin-bottom: 26px; }
+.dashboard-summary .metric { box-shadow: 0 2px 10px rgba(20,20,25,.025); border-radius: 9px; gap: 14px; }
+.dashboard-summary .metric strong { font-size: 31px; font-weight: 600; }
+.dashboard-summary .metric span { font-size: 12px; }
+.dashboard-summary .metric small { font-size: 11px; color: #9797a0; }
+.dashboard-subtitle, .dashboard-summary .metric small { color: #696973; }
+.dashboard-risk-panel { margin: 0 0 27px; background: #fff; border: 1px solid #e0e0e5; border-radius: 10px; padding: 22px 24px 25px; }
+.dashboard-risk-heading { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.dashboard-risk-heading .eyebrow { font-size: 9px; margin-bottom: 8px; }
+.dashboard-risk-heading h2 { font-size: 15px; letter-spacing: -.025em; margin: 0; }
+.dashboard-risk-heading > span { color: #6b6b74; font-size: 11px; }
+.dashboard-risk-bars { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 18px; }
+.dashboard-risk-row { display: grid; gap: 9px; }
+.dashboard-risk-row > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.dashboard-risk-row strong { font-size: 11px; font-weight: 650; text-transform: capitalize; color: #47474f; }
+.dashboard-risk-row span { font-size: 12px; font-weight: 650; }
+.dashboard-risk-progress { display: block; width: 100%; height: 8px; appearance: none; border: none; border-radius: 20px; overflow: hidden; background: #ededf0; }
+.dashboard-risk-progress::-webkit-progress-bar { background: #ededf0; border-radius: 20px; }
+.dashboard-risk-progress::-webkit-progress-value { background: #666670; border-radius: 20px; }
+.dashboard-risk-progress::-moz-progress-bar { background: #666670; border-radius: 20px; }
+.dashboard-risk-critical::-webkit-progress-value { background: #26262d; }
+.dashboard-risk-high::-webkit-progress-value { background: #5b5b64; }
+.dashboard-risk-medium::-webkit-progress-value { background: #8a8a94; }
+.dashboard-risk-low::-webkit-progress-value { background: #b5b5bd; }
+.dashboard-risk-critical::-moz-progress-bar { background: #26262d; }
+.dashboard-risk-high::-moz-progress-bar { background: #5b5b64; }
+.dashboard-risk-medium::-moz-progress-bar { background: #8a8a94; }
+.dashboard-risk-low::-moz-progress-bar { background: #b5b5bd; }
+.dashboard-risk-empty { font-size: 12px; color: #666670; margin: 0; }
+@media(max-width: 690px) { .dashboard-risk-bars { grid-template-columns: repeat(2, minmax(0,1fr)); } .dashboard-risk-panel { padding: 20px; } }
+@media(max-width: 680px) { .dashboard-shell { width: min(100% - 30px, 1320px); } .dashboard-actions { align-self: flex-start; } .dashboard-summary { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; } .dashboard-summary .metric { padding: 16px; } .dashboard-summary .metric strong { font-size: 27px; } }
+
+/* Streaming route states; skeletons carry no invented metrics or repository names. */
+.loading-skeleton { border-radius: 9px; background: linear-gradient(105deg, #ededf0 8%, #f7f7f8 25%, #ededf0 45%); background-size: 200% 100%; animation: loading-shimmer 1.8s ease-in-out infinite; }
+.loading-stat { height: 145px; }
+.loading-bar { height: 57px; margin: 25px 0; }
+.loading-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.7fr); gap: 19px; }
+.loading-panel { min-height: 350px; }
+.loading-spinner { display: inline-block; vertical-align: middle; margin-right: 7px; animation: loading-spin 1.3s linear infinite; }
+@keyframes loading-spin { to { transform: rotate(360deg); } }
+@keyframes loading-shimmer { to { background-position-x: -200%; } }
+@media(max-width: 700px) { .loading-layout { grid-template-columns: 1fr; } }
+@media(prefers-reduced-motion: reduce) { .loading-skeleton, .loading-spinner { animation: none; } }

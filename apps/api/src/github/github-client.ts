@@ -7,6 +7,12 @@ export type GitHubClientOptions = {
   fetchImpl?: typeof fetch;
 };
 
+export type GitHubPullRequestSnapshot = {
+  state: string;
+  head: { sha: string };
+  base: { sha: string };
+};
+
 export class GitHubClient {
   private readonly apiBaseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -14,6 +20,17 @@ export class GitHubClient {
   constructor(private readonly options: GitHubClientOptions) {
     this.apiBaseUrl = options.apiBaseUrl ?? "https://api.github.com";
     this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async getPullRequest(input: {
+    owner: string;
+    repo: string;
+    pullRequestNumber: number;
+  }): Promise<GitHubPullRequestSnapshot> {
+    const response = await this.request<GitHubPullRequestSnapshot>({
+      path: `/repos/${input.owner}/${input.repo}/pulls/${input.pullRequestNumber}`
+    });
+    return response.data;
   }
 
   async listPullRequestFiles(input: {
@@ -44,10 +61,13 @@ export class GitHubClient {
       `${this.apiBaseUrl}${input.path}`,
       {
         method: "GET",
+        // A stalled live-head verification must not indefinitely hold a
+        // per-PR review lock or block all newer PR analyses.
+        signal: AbortSignal.timeout(15_000),
         headers: {
           accept: "application/vnd.github+json",
           authorization: `Bearer ${this.options.token}`,
-          "user-agent": "ReviewForge",
+          "user-agent": "MergeLens",
           "x-github-api-version": "2022-11-28"
         }
       },
@@ -55,9 +75,7 @@ export class GitHubClient {
     );
 
     if (!response.ok) {
-      throw new Error(
-        `GitHub API request failed: ${response.status} ${response.statusText} ${await response.text()}`
-      );
+      throw new Error("GitHub API request failed (HTTP " + response.status + ").");
     }
 
     return {

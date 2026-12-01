@@ -8,7 +8,7 @@ out/
 coverage/
 apps/api/src/generated/prisma/
 *.tsbuildinfo
-.reviewforge/
+.mergelens/
 
 # Environment files
 .env
@@ -17,9 +17,16 @@ apps/api/src/generated/prisma/
 # Logs
 *.log
 npm-debug.log*
+.run-logs/
 
 # OS and editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
+# Ignored workspace documentation
+docs/
+AGENTS.md
+/MERGELENS_ARCHITECTURE_AUDIT_20261025.md
+/MERGELENS_UPGRADE_PLAN.md

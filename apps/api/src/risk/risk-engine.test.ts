@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { RiskFindingSeverity, RiskLevel } from "../generated/prisma/enums.js";
+import type { EvidenceFinding } from "../analysis/evidence-finding-engine.js";
 import type { ParsedFileChange, RiskTag } from "../diff/diff-parser.js";
 import { scoreRisk } from "./risk-engine.js";
 
@@ -28,6 +29,27 @@ function taggedChange(path: string, riskTags: RiskTag[], totalChanges = 10) {
     additions: totalChanges,
     deletions: 0
   });
+}
+
+function evidenceFinding(
+  overrides: Partial<EvidenceFinding> = {}
+): EvidenceFinding {
+  return {
+    code: "NULL_STATE_ASSIGNMENT",
+    severity: "high",
+    category: "correctness",
+    title: "State setter assigns null through an any cast",
+    description: "Changed code assigns null through an any cast.",
+    impact: "Render paths can crash when they receive null state.",
+    path: "client/src/pages/Chat.tsx",
+    line: 72,
+    evidence: "setMessages(null as any);",
+    recommendation: "Reset state to a valid value instead of null.",
+    agentPrompt: "Fix the null state assignment.",
+    fingerprint: "null-state-assignment:client/src/pages/chat.tsx:72",
+    confidence: 0.9,
+    ...overrides
+  };
 }
 
 describe("risk engine", () => {
@@ -273,5 +295,34 @@ describe("risk engine", () => {
     expect(result.score).toBe(100);
     expect(result.rawScore).toBe(128);
     expect(result.level).toBe(RiskLevel.CRITICAL);
+  });
+
+  it("keeps concrete high-severity evidence findings out of low risk", () => {
+    const result = scoreRisk(
+      [
+        change({
+          path: "client/src/pages/Chat.tsx",
+          additions: 1,
+          deletions: 1,
+          totalChanges: 2,
+          patch: `@@ -70,7 +70,7 @@ export default function Chat() {
+-    setMessages([{ id: 1, role: "bot" as const }]);
++    setMessages(null as any);`
+        })
+      ],
+      {
+        evidenceFindings: [evidenceFinding()]
+      }
+    );
+
+    expect(result.score).toBe(30);
+    expect(result.level).toBe(RiskLevel.MEDIUM);
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        code: "EVIDENCE_FINDING_HIGH",
+        severity: RiskFindingSeverity.HIGH,
+        points: 30
+      })
+    );
   });
 });
